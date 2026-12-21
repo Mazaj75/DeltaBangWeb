@@ -1,0 +1,915 @@
+// The game table. It only draws the view and turns clicks into actions; all rules
+// live in the engine. Port of table_screen.gd.
+//
+// Playing a card that needs a target is a short wizard:
+//   pick card -> pick player (click their seat) -> (Panico!/Cat Balou/Rag Time/Can Can) pick which of their cards.
+// Tap the selected card again, press Escape or right-click to put it back.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as C from "../../shared/cards";
+import type { Card } from "../../shared/cards";
+import * as Ch from "../../shared/characters";
+import * as R from "../../shared/roles";
+import * as F from "../../shared/feats";
+import { Phase, REASON_BRAWL, REASON_EMPORIO, REASON_SHOT, REASON_STAMPEDE, REASON_STANDOFF, REASON_VOLLEY, RANDOM_HAND_CARD, type Action, type View } from "../../shared/game";
+import { CardBack, CardFace, CharacterCard, RoleCard } from "../components/Cards";
+import { Overlay } from "../components/Overlay";
+import { Rules } from "../components/Rules";
+import { Seat, type Callout } from "../components/Seat";
+import * as Sound from "../sound";
+import { CARD_NAMES, cardName, characterName, cleanText, effectText, isBotName, logKind, playerName, ROLE_COLORS, typeBadge } from "../ui";
+
+type Mood = "you" | "danger" | "neutral" | "win" | "lose";
+interface Status {
+  head: string;
+  body: string;
+  mood: Mood;
+  cards?: Card[];
+  playable?: boolean;
+}
+
+type Pop =
+  | { kind: "rules" }
+  | { kind: "log" }
+  | { kind: "leave" }
+  | { kind: "card"; card: Card; seat: number }
+  | { kind: "character"; seat: number }
+  | { kind: "identity"; which: "role" | "character" }
+  | { kind: "pick" }
+  | { kind: "results" }
+  | null;
+
+const HISTORY_LIMIT = 300;
+const FEED_SIZE = 3;
+
+const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME].includes(kind);
+const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.CAN_CAN].includes(kind);
+
+export function Table({ view, send, onLeave, error, tableCode, online }: {
+  view: View;
+  send: (action: Action) => void;
+  onLeave: () => void;
+  error: { message: string; key: number } | null;
+  tableCode: string;
+  online: boolean;
+}) {
+  const [selected, setSelected] = useState<Card | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState(-1);
+  const [selectedExtra, setSelectedExtra] = useState(-1);
+  const [sidMode, setSidMode] = useState(false);
+  const [sidPicks, setSidPicks] = useState<number[]>([]);
+  const [docMode, setDocMode] = useState(false);
+  const [docPicks, setDocPicks] = useState<number[]>([]);
+  const [pop, setPop] = useState<Pop>(null);
+  const [history, setHistory] = useState<string[]>([]);
+  const [feed, setFeed] = useState<string[]>([]);
+  const [callouts, setCallouts] = useState<Record<number, Callout>>({});
+  const [hideRole, setHideRole] = useState(false);
+  const [muted, setMutedState] = useState(Sound.isMuted());
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const [toast, setToast] = useState<string | null>(null);
+  const lastTotal = useRef(-1);
+  const pickShown = useRef(false);
+  const resultsShown = useRef(false);
+  const calloutKey = useRef(0);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState({ w: 900, h: 500 });
+
+  const compact = size.w < 980 || size.h < 600;
+  const players = view.players;
+  const mySeat = view.my_seat;
+  const me = players[mySeat];
+  const myMove = view.actor_seat === mySeat;
+
+  useEffect(() => {
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // The table area's own size decides where the seats go and what fits in the middle.
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setArea({ w: entry.contentRect.width, h: entry.contentRect.height }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compact]);
+
+  // Engine refusals show for a few seconds.
+  useEffect(() => {
+    if (!error) return;
+    setToast(error.message);
+    Sound.play("invalid");
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [error]);
+
+  const cancelSelection = useCallback(() => {
+    setSelected(null);
+    setSelectedTarget(-1);
+    setSelectedExtra(-1);
+  }, []);
+
+  const doSend = useCallback(
+    (action: Action) => {
+      cancelSelection();
+      setToast(null);
+      const { label: _label, ...clean } = action;
+      send(clean as Action);
+    },
+    [send, cancelSelection],
+  );
+
+  // New log lines: history, feed, sounds and the callouts on the seats.
+  useEffect(() => {
+    const total = view.log_total;
+    if (lastTotal.current === -1) {
+      setHistory(view.log.slice(-HISTORY_LIMIT));
+      setFeed(view.log.slice(-FEED_SIZE).reverse());
+      lastTotal.current = total;
+      if (view.phase === Phase.CHOOSE_CHARACTER) Sound.play("gamestart");
+      return;
+    }
+    const fresh = Math.min(total - lastTotal.current, view.log.length);
+    lastTotal.current = total;
+    if (fresh <= 0) return;
+    const lines = view.log.slice(-fresh);
+    setHistory((h) => [...h, ...lines].slice(-HISTORY_LIMIT));
+    setFeed((f) => [...[...lines].reverse(), ...f].slice(0, FEED_SIZE));
+    for (const line of lines) Sound.playForLine(line);
+    const names = view.players.map((p) => p.name);
+    const next: Record<number, Callout> = {};
+    for (const line of lines) {
+      const [label, color] = logKind(line);
+      if (label === "NEWS" || label === "PICK") continue;
+      const who = names.findIndex((n) => line.startsWith(n + " ") || line.startsWith(n + "'s "));
+      if (who !== -1) next[who] = { text: label, color, key: ++calloutKey.current };
+      const shot = line.match(/ (?:shoots at|challenges|punches|fires the \w+(?: \w+)? at|plays Panico! on|plays Cat Balou on) (.+?)(?:!|'s |\.| to )/);
+      if (shot) {
+        const target = names.findIndex((n) => n === shot[1]);
+        if (target !== -1) next[target] = { text: "TARGET", color: "#c4422c", key: ++calloutKey.current };
+      }
+    }
+    if (Object.keys(next).length > 0) setCallouts((c) => ({ ...c, ...next }));
+  }, [view]);
+
+  // Callouts fade after a while.
+  useEffect(() => {
+    if (Object.keys(callouts).length === 0) return;
+    const t = setTimeout(() => setCallouts({}), 2600);
+    return () => clearTimeout(t);
+  }, [callouts]);
+
+  // Drop a half-finished selection once it no longer makes sense.
+  useEffect(() => {
+    if (selected) {
+      const options = view.options;
+      const stillValid =
+        (view.phase === Phase.PLAY && selected.id in options && (selectedTarget === -1 || options[selected.id].includes(selectedTarget))) ||
+        (view.phase === Phase.PLAY && needsExtra(selected.kind) && view.hand.some((c) => c.id === selected.id));
+      if (!stillValid) cancelSelection();
+    }
+    if (sidMode && !view.sid_heal_ok) {
+      setSidMode(false);
+      setSidPicks([]);
+    }
+    if (docMode && !(view.phase === Phase.PLAY && myMove)) {
+      setDocMode(false);
+      setDocPicks([]);
+    }
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The character pick opens once at the start; the results once at the end.
+  useEffect(() => {
+    if (view.phase === Phase.CHOOSE_CHARACTER && view.offers.length > 0 && !pickShown.current) {
+      pickShown.current = true;
+      setPop({ kind: "pick" });
+    }
+    if (view.phase !== Phase.CHOOSE_CHARACTER && pop?.kind === "pick") setPop(null);
+    if (view.phase === Phase.GAME_OVER && !resultsShown.current) {
+      resultsShown.current = true;
+      setTimeout(() => setPop({ kind: "results" }), 900);
+    }
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Escape or a right-click puts a selected card back.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !pop && (selected || sidMode || docMode)) {
+        cancelSelection();
+        setSidMode(false);
+        setSidPicks([]);
+        setDocMode(false);
+        setDocPicks([]);
+      }
+    };
+    const menu = (e: MouseEvent) => {
+      if (!pop && (selected || sidMode || docMode)) {
+        e.preventDefault();
+        cancelSelection();
+        setSidMode(false);
+        setSidPicks([]);
+        setDocMode(false);
+        setDocPicks([]);
+      }
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("contextmenu", menu);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("contextmenu", menu);
+    };
+  }, [selected, sidMode, docMode, pop, cancelSelection]);
+
+  const name = (seat: number) => playerName(players[seat]?.name ?? "");
+
+  // ===========================================================================
+  // Input
+  // ===========================================================================
+
+  const onCardPressed = (card: Card) => {
+    if (sidMode) {
+      setSidPicks((p) => (p.includes(card.id) ? p.filter((x) => x !== card.id) : p.length < 2 ? [...p, card.id] : p));
+      return;
+    }
+    if (docMode) {
+      setDocPicks((p) => (p.includes(card.id) ? p.filter((x) => x !== card.id) : p.length < 2 ? [...p, card.id] : p));
+      return;
+    }
+    // Brawl, Tequila, Whisky, Springfield, Rag Time: the card discarded along with the one being played.
+    if (selected && selectedExtra === -1 && needsExtra(selected.kind) && card.id !== selected.id) {
+      setSelectedExtra(card.id);
+      if (C.targetingOf(selected.kind) === "none") {
+        doSend({ type: "play", card_id: selected.id, extra_card_id: card.id });
+      }
+      return;
+    }
+    if (!(card.id in view.options)) return;
+    if (view.phase === Phase.PLAY) {
+      if (selected && selected.id === card.id) {
+        cancelSelection();
+        return;
+      }
+      if (needsExtra(card.kind)) {
+        setSelected(card);
+        setSelectedTarget(-1);
+        setSelectedExtra(-1);
+        return;
+      }
+      // The engine lists the seats a card can be aimed at; none means it needs no target.
+      const targets = view.options[card.id];
+      if (targets.length === 0) {
+        doSend({ type: "play", card_id: card.id });
+      } else if (targets.length === 1 && !needsCardChoice(card.kind)) {
+        doSend({ type: "play", card_id: card.id, target: targets[0] });
+      } else {
+        setSelected(card);
+        setSelectedTarget(-1);
+        setSelectedExtra(-1);
+      }
+    } else if (view.phase === Phase.RESPOND) {
+      doSend({ type: "respond", card_id: card.id });
+    } else if (view.phase === Phase.DISCARD) {
+      doSend({ type: "discard", card_id: card.id });
+    }
+  };
+
+  const onTarget = (seat: number) => {
+    if (!selected) return;
+    if (needsExtra(selected.kind) && selectedExtra === -1) return;
+    if (needsCardChoice(selected.kind)) {
+      setSelectedTarget(seat);
+      return;
+    }
+    doSend(playAction(selected.id, seat));
+  };
+
+  const playAction = (cardId: number, target = -1, targetCard = -1): Action => {
+    const action: Action = { type: "play", card_id: cardId, target, target_card: targetCard };
+    if (selectedExtra !== -1) action.extra_card_id = selectedExtra;
+    return action;
+  };
+
+  // Seats you can aim the selected card at.
+  const targets = useMemo<number[]>(() => {
+    if (!selected || selectedTarget !== -1 || !myMove || view.phase !== Phase.PLAY) return [];
+    if (needsExtra(selected.kind) && selectedExtra === -1) return [];
+    return view.options[selected.id] ?? [];
+  }, [selected, selectedTarget, selectedExtra, view, myMove]);
+
+  // ===========================================================================
+  // Status (the banner in the middle of the table)
+  // ===========================================================================
+
+  const status = useMemo<Status>(() => {
+    const make = (head: string, body: string, mood: Mood): Status => ({ head, body, mood });
+    switch (view.phase) {
+      case Phase.GAME_OVER: {
+        const won = R.isWinner(me.role, view.winners);
+        return make(won ? "Victory!" : "Defeat", `${R.winText(view.winners)}.`, won ? "win" : "lose");
+      }
+      case Phase.CHOOSE_CHARACTER: {
+        if (view.offers.length > 0) return make("Choose your character", "Pick one of your two characters to start. Everyone picks at the same time.", "you");
+        const waiting = view.choosing.map(name);
+        if (waiting.length === 0) return make("Choosing characters", "Waiting for everyone to pick.", "neutral");
+        return make("Waiting for the others", `Still choosing: ${waiting.join(", ")}.`, "neutral");
+      }
+      case Phase.DRAW:
+        if (myMove) return make("Draw your cards", "Pick how you draw.", "you");
+        return make(`${name(view.current_seat)} is drawing`, "", "neutral");
+      case Phase.RESPOND:
+        return respondStatus();
+      case Phase.DISCARD:
+        if (myMove) {
+          const n = view.to_discard;
+          return make(`Discard ${n} card${n === 1 ? "" : "s"}`, "You hold more cards than your health.", "you");
+        }
+        return make(`${name(view.current_seat)} is discarding`, "Down to their health.", "neutral");
+    }
+    if (!myMove) {
+      const current = players[view.current_seat];
+      return make(`${name(view.current_seat)}'s turn`, `${isBotName(current.name) ? "Bot" : "Player"} · ${characterName(current.character)}`, "neutral");
+    }
+    if (!me.alive) return make("You're out", "Watch the rest of the showdown.", "neutral");
+    if (sidMode) return make("Sid Ketchum", `Tap two cards to discard for 1 health (${sidPicks.length} of 2).`, "you");
+    if (docMode) return make("Doc Holyday", docPicks.length < 2 ? `Tap two cards to discard (${docPicks.length} of 2).` : "Now pick who to shoot.", "you");
+    if (selected) {
+      const cn = cardName(selected.kind);
+      if (selectedExtra === -1 && needsExtra(selected.kind)) return make("Pick a second card", `It goes with the ${cn}: tap a card to discard.`, "you");
+      if (selectedTarget === -1) return make("Pick a target", `${cn}: tap a glowing seat, or tap the card again to put it back.`, "you");
+      return make("Pick a card", `Which of ${name(selectedTarget)}'s cards? Tap ${cn} again to put it back.`, "you");
+    }
+    return make("Your turn", view.can_shoot ? "Play cards, then end your turn." : "Bang! used. Play other cards or end your turn.", "you");
+  }, [view, selected, selectedTarget, selectedExtra, sidMode, sidPicks, docMode, docPicks]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function respondStatus(): Status {
+    const p = view.pending;
+    const responder = Number(p.responder);
+    const mine = responder === mySeat;
+    const attacker = name(Number(p.attacker));
+    const who = mine ? "You" : name(responder);
+    const mood: Mood = mine ? "danger" : "neutral";
+    switch (String(p.reason)) {
+      case REASON_BRAWL: {
+        const victim = name(Number(p.victim));
+        return mine ? { head: "Brawl", body: `Take a card from ${victim}.`, mood: "you" } : { head: "Brawl", body: `${attacker} takes a card from ${victim}.`, mood: "neutral" };
+      }
+      case REASON_SHOT: {
+        const dodges = Number(p.dodges_left);
+        const need = dodges <= 1 ? "a Mancato!" : `${dodges} Mancato! cards`;
+        if (mine) return { head: "You're shot at!", body: `${attacker} fires at you. Play ${need} or take the hit.`, mood };
+        return { head: `${attacker} shoots ${who}`, body: `${who} may play ${need}.`, mood };
+      }
+      case REASON_VOLLEY:
+        return { head: "Gatling!", body: `${who} must play a Mancato! or lose 1 health.`, mood };
+      case REASON_STAMPEDE:
+        return { head: "Indiani!", body: `${who} must discard a Bang! or lose 1 health.`, mood };
+      case REASON_EMPORIO:
+        return mine
+          ? { head: "General Store", body: "Tap a card to take it.", mood: "you", cards: p.cards, playable: true }
+          : { head: "General Store", body: `${who} is choosing a card.`, mood: "neutral", cards: p.cards };
+      case REASON_STANDOFF: {
+        const opponent = name(Number(p.opponent));
+        if (mine) return { head: "Duello!", body: `Discard a Bang! or back down against ${opponent}.`, mood };
+        return { head: "Duello!", body: `${who} must answer ${opponent} with a Bang!`, mood };
+      }
+    }
+    return { head: "", body: "", mood: "neutral" };
+  }
+
+  // ===========================================================================
+  // The action bar
+  // ===========================================================================
+
+  const hint = (() => {
+    if (view.phase === Phase.GAME_OVER) return <span className="muted">Game over.</span>;
+    if (view.phase === Phase.CHOOSE_CHARACTER) {
+      if (view.offers.length === 0) return <span className="muted">Waiting for {view.choosing.length || "everyone"} more to choose a character…</span>;
+      return <><b className="hl">Your move.</b> <span className="muted">Choose one of your two characters.</span></>;
+    }
+    if (view.phase === Phase.DRAW && myMove) return <><b className="hl">Your move.</b> <span className="muted">Pick how you draw.</span></>;
+    if (sidMode) return <><b className="hl">Sid Ketchum.</b> <span className="muted">Tap two cards to discard.</span></>;
+    if (!myMove) {
+      if (view.actor_seat < 0) return null;
+      return <span className="muted">Waiting for {name(view.actor_seat)}…</span>;
+    }
+    let text = "Tap a glowing card.";
+    if (view.phase === Phase.DISCARD) text = "Tap a card to discard it.";
+    else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
+    else if (docMode) text = docPicks.length < 2 ? "Tap two cards to discard." : "Pick who to shoot.";
+    else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? "Tap a glowing seat." : "Choose which card to take.";
+    return <><b className="hl">Your move.</b> <span className="muted">{text}</span></>;
+  })();
+
+  const buttons: React.ReactNode[] = [];
+  const btn = (label: string, onClick: () => void, kind: "" | "primary" | "ghost" | "danger" = "", key?: string) =>
+    buttons.push(
+      <button key={key ?? label + buttons.length} className={`btn ${kind}`} onClick={onClick}>
+        {label}
+      </button>,
+    );
+
+  (() => {
+    if (view.phase === Phase.GAME_OVER) {
+      btn("See the results", () => setPop({ kind: "results" }), "ghost");
+      btn("Back to the menu", onLeave, "primary");
+      return;
+    }
+    if (view.phase === Phase.CHOOSE_CHARACTER) {
+      for (const c of view.offers) btn(`Play as ${characterName(c)}`, () => doSend({ type: "pick_character", character: c }), "primary");
+      if (view.offers.length > 0) btn("Compare", () => setPop({ kind: "pick" }), "ghost");
+      return;
+    }
+    if (sidMode) {
+      if (sidPicks.length === 2) {
+        btn("Discard them: +1 health", () => {
+          send({ type: "sid_heal", card_ids: sidPicks });
+          setSidMode(false);
+          setSidPicks([]);
+        }, "primary");
+      }
+      btn("Cancel", () => {
+        setSidMode(false);
+        setSidPicks([]);
+      }, "ghost");
+      return;
+    }
+    if (docMode) {
+      if (docPicks.length === 2) {
+        for (const p of players) {
+          if (p.seat !== mySeat && p.alive && p.distance <= view.my_range) {
+            btn(`BANG! at ${name(p.seat)}`, () => {
+              send({ type: "holyday_bang", card_ids: docPicks, target: p.seat });
+              setDocMode(false);
+              setDocPicks([]);
+            });
+          }
+        }
+      }
+      btn("Cancel", () => {
+        setDocMode(false);
+        setDocPicks([]);
+      }, "ghost");
+      return;
+    }
+    if (view.sid_heal_ok) btn("Discard 2 cards: +1 health", () => {
+      cancelSelection();
+      setSidMode(true);
+      setSidPicks([]);
+    });
+    if (!myMove) return;
+    switch (view.phase) {
+      case Phase.PLAY:
+        if (!selected) {
+          for (const action of view.actions) {
+            if (action.type === "doc_start") btn(action.label ?? "Doc Holyday", () => {
+              setDocMode(true);
+              setDocPicks([]);
+            });
+            else btn(action.label ?? action.type, () => doSend(action));
+          }
+          // A Derringer in front of you (from the turn after you played it) can shoot a player at distance 1.
+          for (const card of me.equipment) {
+            if (card.kind !== C.DERRINGER || (card.turn ?? -1) >= view.turn) continue;
+            for (const p of players) {
+              if (p.seat !== mySeat && p.alive && p.distance === 1) btn(`Derringer at ${name(p.seat)}`, () => doSend({ type: "use_green", card_id: card.id, target: p.seat }));
+            }
+          }
+          btn("End turn", () => doSend({ type: "end_turn" }), "primary");
+        } else if (selectedTarget === -1) {
+          if (!(needsExtra(selected.kind) && selectedExtra === -1)) {
+            for (const seat of view.options[selected.id] ?? []) btn(`${name(seat)}${seat === mySeat ? " (you)" : ""} · distance ${players[seat].distance}`, () => onTarget(seat));
+          }
+          btn("Deselect", cancelSelection, "ghost");
+        } else {
+          const victim = players[selectedTarget];
+          if (victim.hand_count > 0) btn("A random card from their hand", () => doSend(playAction(selected.id, selectedTarget, RANDOM_HAND_CARD)));
+          for (const card of [...(victim.weapon ? [victim.weapon] : []), ...victim.equipment.filter((c) => !C.isGold(c.kind))]) {
+            btn(`Their ${cardName(card.kind)}`, () => doSend(playAction(selected.id, selectedTarget, card.id)), "", `tc${card.id}`);
+          }
+          btn("Deselect", cancelSelection, "ghost");
+        }
+        break;
+      case Phase.RESPOND:
+        if (view.pending.reason === REASON_BRAWL) {
+          const victim = players[Number(view.pending.victim)];
+          if (victim.hand_count > 0) btn(`A random card from ${name(victim.seat)}'s hand`, () => doSend({ type: "brawl_take", card_id: RANDOM_HAND_CARD }));
+          for (const card of [...(victim.weapon ? [victim.weapon] : []), ...victim.equipment.filter((c) => !C.isGold(c.kind))]) {
+            btn(`Their ${cardName(card.kind)}`, () => doSend({ type: "brawl_take", card_id: card.id }), "", `bt${card.id}`);
+          }
+        } else if (view.pending.reason !== REASON_EMPORIO) {
+          for (const card of me.equipment) {
+            if (card.id in view.options) btn(`Discard the ${cardName(card.kind)}: Mancato!`, () => doSend({ type: "respond", card_id: card.id }), "", `g${card.id}`);
+          }
+          const giveUp = view.pending.reason === REASON_STANDOFF ? "Back down (lose 1 health)" : view.pending.reason === REASON_STAMPEDE ? "Get trampled (lose 1 health)" : "Take the hit (lose 1 health)";
+          btn(giveUp, () => doSend({ type: "respond", card_id: -1 }), "danger");
+        }
+        break;
+      case Phase.DRAW:
+        for (const choice of view.draw_choices) btn(choice.label ?? choice.type, () => doSend(choice), "", JSON.stringify(choice));
+        break;
+    }
+  })();
+
+  // ===========================================================================
+  // Rendering
+  // ===========================================================================
+
+  const turnText = (() => {
+    const who = (seat: number) => (seat === mySeat ? "You" : name(seat));
+    switch (view.phase) {
+      case Phase.GAME_OVER:
+        return <b>Game over</b>;
+      case Phase.CHOOSE_CHARACTER:
+        return view.offers.length ? <b className="hl">Choose your character</b> : <><b>{view.choosing.length}</b> still choosing</>;
+      case Phase.DRAW:
+        return view.current_seat === mySeat ? <b className="hl">You draw</b> : <><b>{who(view.current_seat)}</b> is drawing</>;
+      case Phase.RESPOND:
+        return view.actor_seat === mySeat ? <b className="hl">You must answer</b> : <><b>{who(view.actor_seat)}</b> must answer</>;
+      case Phase.DISCARD:
+        return view.current_seat === mySeat ? <b className="hl">You discard</b> : <><b>{who(view.current_seat)}</b> is discarding</>;
+    }
+    return view.current_seat === mySeat ? <b className="hl">Your turn</b> : <><b>{who(view.current_seat)}</b> is playing</>;
+  })();
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+
+  // Seats in turn order, starting with you.
+  const order = players.map((_, i) => players[(mySeat + i) % players.length]);
+  const seatEls = order.map((p, i) => {
+    const angle = Math.PI / 2 + (2 * Math.PI * i) / order.length;
+    // Around the oval, kept inside the table area (a plate is about 236 x 96).
+    const x = Math.min(Math.max(area.w / 2 + (area.w / 2 - 60) * Math.cos(angle), 122), area.w - 122);
+    const y = Math.min(Math.max(area.h / 2 + (area.h / 2 - 34) * Math.sin(angle), 58), area.h - 52);
+    const style = compact ? undefined : ({ left: x, top: y } as React.CSSProperties);
+    return (
+      <Seat
+        key={p.seat}
+        player={p}
+        view={view}
+        targetable={targets.includes(p.seat)}
+        compact={compact}
+        callout={callouts[p.seat]}
+        onTarget={onTarget}
+        onInspectCharacter={(seat) => setPop({ kind: "character", seat })}
+        onInspectCard={(card, seat) => setPop({ kind: "card", card, seat })}
+        style={style}
+      />
+    );
+  });
+
+  const handWidth = compact ? (size.h < 600 ? 60 : 74) : size.h >= 880 ? 96 : size.h >= 760 ? 84 : 74;
+  // The feed of the latest moves shows only when the middle has room left for it
+  // (the log on the right has every move anyway).
+  const middleTop = players.length % 2 === 0 ? 124 : 6;
+  const middleRoom = area.h - middleTop - 106;
+  const middleNeeds =
+    92 + 76 + (view.pending.reason === REASON_EMPORIO ? 112 : 0) + (view.gold_rush ? 62 : 0) + (view.legends_on ? 30 : 0) + 3 * 8;
+  const showFeed = !compact && middleRoom - middleNeeds >= 88;
+  const handCount = view.hand.length;
+  const showIdentity = !compact || (size.h >= 600 && size.w >= 640);
+  const handRoom = Math.max(200, size.w - 40 - (showIdentity ? (compact ? 150 : 200) : 0));
+  const overlap = handCount > 1 ? Math.min(8, (handRoom - handCount * handWidth) / (handCount - 1)) : 8;
+
+  const secondCardWanted = !!selected && selectedExtra === -1 && needsExtra(selected.kind);
+  // Wide layout: the middle fills the room between the seats at the top (an even
+  // table has one straight above) and your own seat at the bottom.
+  const middleStyle = compact ? undefined : ({ top: middleTop, bottom: 106 } as React.CSSProperties);
+  const middle = (
+    <div className="middle" style={middleStyle}>
+      <div className="piles">
+        <CardBack width={compact ? 46 : 58} count={view.deck_count} label={`${view.deck_count} cards in the deck`} />
+        {view.discard_top ? (
+          <CardFace card={view.discard_top} width={compact ? 46 : 58} title={`Discard pile: ${cardName(view.discard_top.kind)}`} onClick={() => setPop({ kind: "card", card: view.discard_top!, seat: -1 })} />
+        ) : (
+          <div className="card empty-pile" style={{ width: compact ? 46 : 58 }} />
+        )}
+      </div>
+      <div className={`banner mood-${status.mood}`} key={status.head + status.body}>
+        <div className="banner-head">{status.head}</div>
+        {status.body ? <div className="banner-body">{status.body}</div> : null}
+        {status.cards?.length ? (
+          <div className="store">
+            {status.cards.map((card) => (
+              <CardFace key={card.id} card={card} width={compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => doSend({ type: "take_revealed", card_id: card.id }) : undefined} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {view.gold_rush && view.market.length ? (
+        <div className="market" title="Gold Rush: equipment for sale">
+          <span className="market-label">Market · heap ◆{view.gold_heap}</span>
+          {view.market.map((card) => (
+            <CardFace key={card.id} card={card} width={compact ? 34 : 42} title={`${cardName(card.kind)} (${C.cost(card.kind)} gold)`} onClick={() => setPop({ kind: "card", card, seat: -2 })} />
+          ))}
+        </div>
+      ) : null}
+      {view.legends_on && view.feats.length ? (
+        <div className="feats">
+          {view.feats.map((f) => (
+            <span key={f.kind} className="feat" title={F.textOf(f.kind)}>
+              ★ {F.nameOf(f.kind)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {showFeed ? (
+        <div className="feed">
+          {feed.map((line, i) => (
+            <LogLine key={`${view.log_total}-${i}`} line={line} names={players.map((p) => p.name)} myName={me.name} faded={i} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className={`table-screen ${compact ? "compact" : "wide"}`}>
+      <header className="top-bar">
+        <span className="brand">DELTA BANG</span>
+        <span className="turn-no">{view.phase === Phase.CHOOSE_CHARACTER ? "Before the deal" : `Turn ${view.turn}`}</span>
+        <span className="turn-text">{turnText}</span>
+        <span className="spacer" />
+        {online && tableCode ? <span className="code-chip" title="Table code">Table {tableCode}</span> : null}
+        {compact ? <button className="btn ghost small" onClick={() => setPop({ kind: "log" })}>Log</button> : null}
+        <button className="btn ghost small" onClick={() => setPop({ kind: "rules" })}>Rules</button>
+        <button className="btn ghost small" onClick={() => setHideRole((h) => !h)} title="Hide your role from people looking at your screen">{hideRole ? (size.w < 640 ? "Role" : "Show role") : size.w < 640 ? "Hide" : "Hide role"}</button>
+        <button className="btn ghost small" onClick={() => {
+          Sound.setMuted(!muted);
+          setMutedState(!muted);
+        }} title={muted ? "Sound is off" : "Sound is on"}>{size.w < 640 ? (muted ? "🔇" : "🔊") : muted ? "Sound off" : "Sound on"}</button>
+        {!compact ? <button className="btn ghost small" onClick={toggleFullscreen}>Full screen</button> : null}
+        <button className="btn ghost small" onClick={() => setPop({ kind: "leave" })}>Leave</button>
+      </header>
+
+      <div className="table-main">
+        <div className="table-area" ref={areaRef}>
+          {compact ? (
+            <>
+              {middle}
+              <div className="seat-grid">{seatEls}</div>
+            </>
+          ) : (
+            <>
+              <div className="felt" />
+              {seatEls}
+              {middle}
+            </>
+          )}
+        </div>
+        {!compact ? (
+          <aside className="gossip">
+            <h3>Saloon gossip</h3>
+            <LogList lines={history} players={players.map((p) => p.name)} myName={me.name} />
+          </aside>
+        ) : null}
+      </div>
+
+      <footer className="bottom">
+        <div className="info-line">
+          {me.role ? (
+            <span className="badge clickable-badge" onClick={() => setPop({ kind: "identity", which: "role" })} style={{ background: hideRole && view.phase !== Phase.GAME_OVER ? "#5d4532" : ROLE_COLORS[me.role] }}>
+              {hideRole && view.phase !== Phase.GAME_OVER ? "ROLE HIDDEN" : R.displayName(me.role).toUpperCase()}
+            </span>
+          ) : null}
+          {!hideRole || view.phase === Phase.GAME_OVER ? <span className="muted">{view.three_player ? `Goal: eliminate the ${R.displayName(R.THREE_PLAYER_GOAL[me.role] ?? "")}.` : R.goal(me.role)}</span> : null}
+          <span className="sep">·</span>
+          <span>{me.character ? characterName(me.character) : "Character: not picked yet"}</span>
+          <span className="sep">·</span>
+          <span>Range {view.my_range}</span>
+          {view.phase === Phase.PLAY ? <><span className="sep">·</span><span>Bang! {view.can_shoot ? "ready" : "used"}</span></> : null}
+          {view.gold_rush ? <><span className="sep">·</span><span>◆ {me.gold} gold</span></> : null}
+        </div>
+        <div className="hand-row">
+          {showIdentity ? (
+            <div className="identity-cards">
+              <RoleCard role={me.role} width={compact ? 58 : 80} hidden={hideRole && view.phase !== Phase.GAME_OVER} onClick={() => setPop({ kind: "identity", which: "role" })} />
+              {me.character ? <CharacterCard character={me.character} width={compact ? 58 : 80} onClick={() => setPop({ kind: "identity", which: "character" })} /> : null}
+            </div>
+          ) : null}
+          <div className="hand" onClick={(e) => e.target === e.currentTarget && selected && cancelSelection()}>
+            {view.hand.length === 0 ? <span className="muted empty-hand">{me.alive ? "No cards in hand." : ""}</span> : null}
+            {view.hand.map((card, i) => {
+              const isSelected = selected?.id === card.id || sidPicks.includes(card.id) || docPicks.includes(card.id) || selectedExtra === card.id;
+              const playable = card.id in view.options || sidMode || (docMode && docPicks.length < 2) || (secondCardWanted && card.id !== selected?.id);
+              return (
+                <CardFace
+                  key={card.id}
+                  card={card}
+                  width={handWidth}
+                  playable={playable}
+                  selected={isSelected}
+                  dim={!playable && !isSelected}
+                  onClick={() => onCardPressed(card)}
+                  className="in-hand"
+                  style={{ marginLeft: i === 0 ? 0 : overlap }}
+                  title={`${cardName(card.kind)}: ${effectText(card.kind)}`}
+                />
+              );
+            })}
+          </div>
+        </div>
+        <div className="action-bar">
+          <span className="move-hint">{hint}</span>
+          <span className="buttons">{buttons}</span>
+        </div>
+      </footer>
+
+      {toast ? <div className="toast" role="alert">{toast}</div> : null}
+
+      {pop?.kind === "rules" ? (
+        <Overlay title="How to play" onClose={() => setPop(null)} width={860}>
+          <Rules />
+        </Overlay>
+      ) : null}
+      {pop?.kind === "log" ? (
+        <Overlay title="Saloon gossip" onClose={() => setPop(null)} width={560}>
+          <LogList lines={history} players={players.map((p) => p.name)} myName={me.name} />
+        </Overlay>
+      ) : null}
+      {pop?.kind === "leave" ? (
+        <Overlay title="Leave the table?" onClose={() => setPop(null)} width={440}>
+          <p>
+            {online
+              ? "A bot takes your seat. Join the same table again with the same name to get it back."
+              : "The game against the bots ends."}
+          </p>
+          <div className="row-end">
+            <button className="btn ghost" onClick={() => setPop(null)}>Stay</button>
+            <button className="btn danger" onClick={onLeave}>Leave</button>
+          </div>
+        </Overlay>
+      ) : null}
+      {pop?.kind === "card" ? <CardPopup card={pop.card} seat={pop.seat} view={view} onClose={() => setPop(null)} /> : null}
+      {pop?.kind === "character" ? <CharacterPopup seat={pop.seat} view={view} onClose={() => setPop(null)} /> : null}
+      {pop?.kind === "identity" ? (
+        pop.which === "character" && me.character ? (
+          <CharacterPopup seat={mySeat} view={view} onClose={() => setPop(null)} />
+        ) : (
+          <Overlay title={hideRole && view.phase !== Phase.GAME_OVER ? "Your role" : R.displayName(me.role)} onClose={() => setPop(null)} width={460}>
+            <div className="popup-row">
+              <RoleCard role={me.role} width={120} hidden={hideRole && view.phase !== Phase.GAME_OVER} />
+              <div>
+                <p className="large">{hideRole && view.phase !== Phase.GAME_OVER ? "Your role is hidden. Use Show role in the top bar to see it." : R.goal(me.role)}</p>
+              </div>
+            </div>
+          </Overlay>
+        )
+      ) : null}
+      {pop?.kind === "pick" && view.phase === Phase.CHOOSE_CHARACTER && view.offers.length > 0 ? (
+        <Overlay title="Pick your character" onClose={() => setPop(null)} width={720}>
+          <p>The game dealt you two characters. Pick the one you'll play: it sets your health and gives you an ability for the whole game. Everyone picks at the same time.</p>
+          <div className="pick-grid">
+            {view.offers.map((c) => (
+              <div className="pick-option" key={c}>
+                <CharacterCard character={c} width={170} />
+                <h3>{characterName(c)}</h3>
+                <span className="badge hp">{Ch.baseHp(c) + (me.role === R.WARDEN ? 1 : 0)} HEALTH</span>
+                <p>{Ch.abilityText(c)}</p>
+                <button className="btn primary" onClick={() => doSend({ type: "pick_character", character: c })}>Play as {characterName(c)}</button>
+              </div>
+            ))}
+          </div>
+        </Overlay>
+      ) : null}
+      {pop?.kind === "results" ? (
+        <Overlay title={status.head} titleColor={status.mood === "win" ? "#8fcf6f" : "#e06a52"} onClose={() => setPop(null)} closeLabel="See the table" width={460}>
+          <p className="large"><b>{status.body}</b></p>
+          <div className="results">
+            {players.map((p) => (
+              <div className="result-row" key={p.seat}>
+                <b>{name(p.seat)}{p.seat === mySeat ? " (you)" : ""}</b>
+                <span className="muted">{characterName(p.character)}</span>
+                <span className="muted">{p.alive ? "standing" : "out"}</span>
+                <span className="badge" style={{ background: ROLE_COLORS[p.role] }}>{R.displayName(p.role).toUpperCase()}</span>
+              </div>
+            ))}
+          </div>
+          <div className="row-end">
+            <button className="btn ghost" onClick={() => setPop(null)}>See the table</button>
+            <button className="btn primary" onClick={onLeave}>Back to the menu</button>
+          </div>
+        </Overlay>
+      ) : null}
+    </div>
+  );
+}
+
+/** Pop-up for a card: the card big, what kind it is and what it does. */
+function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; view: View; onClose: () => void }) {
+  const badge = typeBadge(card.kind);
+  let text = effectText(card.kind);
+  if (C.isWeapon(card.kind)) {
+    const reach = C.weaponRange(card.kind);
+    text = `Range ${reach}: its owner can shoot players up to ${reach} seat${reach === 1 ? "" : "s"} away. A new weapon replaces the old one.` + (text !== "Lets you shoot farther." ? `\n${text}` : "");
+  }
+  const owner =
+    seat === -1 ? "On top of the discard pile." :
+    seat === -2 ? `For sale in the market: ${C.cost(card.kind)} gold nuggets.` :
+    seat === view.my_seat ? "You have it in play." : `${playerName(view.players[seat]?.name ?? "")} has it in play.`;
+  return (
+    <Overlay title={cardName(card.kind)} onClose={onClose} width={560}>
+      <div className="popup-row">
+        <CardFace card={card} width={150} />
+        <div>
+          <span className="badge" style={{ background: badge.color }}>{badge.text}</span>
+          <p className="large pre">{text}</p>
+          <p className="muted">{owner}</p>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Pop-up for a seat's character: the card big, its ability and health. */
+function CharacterPopup({ seat, view, onClose }: { seat: number; view: View; onClose: () => void }) {
+  const player = view.players[seat];
+  if (!player?.character) return null;
+  return (
+    <Overlay title={characterName(player.character)} onClose={onClose} width={560}>
+      <div className="popup-row">
+        <CharacterCard character={player.character} width={150} />
+        <div>
+          <p className="large">{Ch.abilityText(player.character)}</p>
+          <p>{player.alive ? `Health: ${player.hp} of ${player.max_hp}.` : "Out of the game."}</p>
+          <p className="muted">{seat === view.my_seat ? "You play this character." : `${playerName(player.name)} plays this character.`}</p>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** The game log, grouped by turn. */
+function LogList({ lines, players, myName }: { lines: string[]; players: string[]; myName: string }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [lines.length]);
+  const groups: { head: string; lines: string[] }[] = [];
+  for (const line of lines) {
+    const turn = line.match(/^Turn (\d+): (.+)'s turn\.$/);
+    if (turn) groups.push({ head: `TURN ${turn[1]} · ${cleanText(turn[2])}`, lines: [] });
+    else {
+      if (groups.length === 0) groups.push({ head: "", lines: [] });
+      groups[groups.length - 1].lines.push(line);
+    }
+  }
+  return (
+    <div className="log">
+      {groups.map((g, i) => (
+        <div className="log-group" key={i}>
+          {g.head ? <div className="log-head">{g.head}</div> : null}
+          {g.lines.map((line, j) => (
+            <LogLine key={j} line={line} names={players} myName={myName} />
+          ))}
+        </div>
+      ))}
+      <div ref={end} />
+    </div>
+  );
+}
+
+/** One log line with its tag, player names in bold (you in gold) and card names marked. */
+function LogLine({ line, names, myName, faded = 0 }: { line: string; names: string[]; myName: string; faded?: number }) {
+  const [label, color] = logKind(line);
+  const parts = useMemo(() => highlight(line, names, myName), [line, names, myName]);
+  return (
+    <div className="log-line" style={{ opacity: [1, 0.62, 0.4][faded] ?? 1 }}>
+      <span className="log-tag" style={{ background: color }}>{label}</span>
+      <span className="log-text">{parts}</span>
+    </div>
+  );
+}
+
+function highlight(line: string, names: string[], myName: string): React.ReactNode[] {
+  const tokens = [...names.map((n) => ({ text: n, kind: n === myName ? "me" : "name" })), ...CARD_NAMES.map((n) => ({ text: n, kind: "card" }))]
+    .filter((t) => t.text)
+    .sort((a, b) => b.text.length - a.text.length);
+  const out: React.ReactNode[] = [];
+  let rest = line;
+  let key = 0;
+  while (rest.length > 0) {
+    let best = -1;
+    let found: { text: string; kind: string } | null = null;
+    for (const t of tokens) {
+      const i = rest.indexOf(t.text);
+      if (i !== -1 && (best === -1 || i < best)) {
+        best = i;
+        found = t;
+      }
+    }
+    if (!found) {
+      out.push(rest);
+      break;
+    }
+    if (best > 0) out.push(rest.slice(0, best));
+    const shown = found.kind === "card" ? found.text : playerName(found.text);
+    out.push(<b key={key++} className={found.kind === "me" ? "me-name" : found.kind === "card" ? "card-name" : ""}>{shown}</b>);
+    rest = rest.slice(best + found.text.length);
+  }
+  return out;
+}

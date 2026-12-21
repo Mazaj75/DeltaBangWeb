@@ -1,0 +1,184 @@
+// Title screen. Port of main_menu.gd: the title alone, big and centred; hovering
+// it (or a click or a key) shrinks it into its place at the top and brings in the
+// rest. Then: your name, and how to play: against bots, or online with friends.
+
+import { useEffect, useState } from "react";
+import * as C from "../../shared/cards";
+import { GameState } from "../../shared/game";
+import { Overlay } from "../components/Overlay";
+import { Rules } from "../components/Rules";
+
+export interface OfflineSettings {
+  seats: number;
+  sets: string[];
+}
+
+let introSeen = false;
+
+export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinCode }: {
+  name: string;
+  setName: (n: string) => void;
+  onOffline: (s: OfflineSettings) => void;
+  onCreate: () => void;
+  onJoin: (code: string) => void;
+  status: { text: string; error: boolean } | null;
+  joinCode: string;
+}) {
+  const [opened, setOpened] = useState(introSeen);
+  const [tab, setTab] = useState<"bots" | "online">(joinCode ? "online" : "bots");
+  const [code, setCode] = useState(joinCode);
+  const [rules, setRules] = useState(false);
+  const [offline, setOffline] = useState<OfflineSettings>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("db.offline") ?? "null");
+      if (saved && Array.isArray(saved.sets)) return saved;
+    } catch {
+      /* nothing saved */
+    }
+    return { seats: 5, sets: [C.SET_BASE] };
+  });
+
+  useEffect(() => {
+    if (opened) return;
+    const open = () => {
+      introSeen = true;
+      setOpened(true);
+    };
+    window.addEventListener("keydown", open, { once: true });
+    window.addEventListener("pointerdown", open, { once: true });
+    const t = setTimeout(open, 3500);
+    return () => {
+      window.removeEventListener("keydown", open);
+      window.removeEventListener("pointerdown", open);
+      clearTimeout(t);
+    };
+  }, [opened]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("db.offline", JSON.stringify(offline));
+    } catch {
+      /* private mode */
+    }
+  }, [offline]);
+
+  const [lo, hi] = GameState.playerLimits(offline.sets);
+  const seats = Math.max(lo, Math.min(hi, offline.seats));
+
+  return (
+    <div className={`menu ${opened ? "opened" : "intro"}`}>
+      <div className="menu-backdrop" />
+      <h1
+        className="title"
+        onMouseEnter={() => {
+          introSeen = true;
+          setOpened(true);
+        }}
+      >
+        DELTA BANG
+      </h1>
+      <p className="subtitle">A Wild West card shootout with hidden roles</p>
+
+      <div className="menu-card">
+        <label className="field">
+          <span>Your name</span>
+          <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Stranger" autoComplete="nickname" />
+        </label>
+
+        <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "bots"} className={tab === "bots" ? "active" : ""} onClick={() => setTab("bots")}>
+            Play against bots
+          </button>
+          <button role="tab" aria-selected={tab === "online"} className={tab === "online" ? "active" : ""} onClick={() => setTab("online")}>
+            Play online
+          </button>
+        </div>
+
+        {tab === "bots" ? (
+          <div className="tab-page">
+            <SetPicker sets={offline.sets} onChange={(sets) => setOffline({ seats, sets })} />
+            <SeatPicker seats={seats} lo={lo} hi={hi} onChange={(s) => setOffline({ ...offline, seats: s })} note="You and the rest are bots." />
+            <button className="btn primary big" onClick={() => onOffline({ seats, sets: offline.sets })}>
+              Deal the cards
+            </button>
+          </div>
+        ) : (
+          <div className="tab-page online">
+            <div className="box">
+              <h3>Host a table</h3>
+              <p className="muted">You get a four-letter code. Send it to your friends; empty seats are filled with bots.</p>
+              <button className="btn primary" onClick={onCreate}>Create a table</button>
+            </div>
+            <div className="box">
+              <h3>Join a table</h3>
+              <form
+                className="join-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onJoin(code);
+                }}
+              >
+                <input
+                  className="code-input"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4))}
+                  placeholder="CODE"
+                  aria-label="Table code"
+                  autoCapitalize="characters"
+                />
+                <button className="btn primary" type="submit" disabled={code.length !== 4}>Join</button>
+              </form>
+              <p className="muted small">Dropped out of a game? Join again with the same name to get your seat back.</p>
+            </div>
+          </div>
+        )}
+
+        {status ? <p className={status.error ? "status error" : "status"}>{status.text}</p> : null}
+      </div>
+
+      <footer className="menu-foot">
+        <button className="btn ghost" onClick={() => setRules(true)}>How to play</button>
+      </footer>
+
+      {rules ? (
+        <Overlay title="How to play" onClose={() => setRules(false)} width={860}>
+          <Rules />
+        </Overlay>
+      ) : null}
+    </div>
+  );
+}
+
+export function SetPicker({ sets, onChange, disabled }: { sets: string[]; onChange: (sets: string[]) => void; disabled?: boolean }) {
+  const toggle = (id: string) => onChange(sets.includes(id) ? sets.filter((s) => s !== id) : [...sets, id]);
+  const options = [
+    { id: C.SET_DODGE_CITY, label: "Dodge City", note: "40 more cards, 10 characters, 3 or 8 players" },
+    { id: C.SET_GOLD_RUSH, label: "Gold Rush", note: "gold nuggets and an equipment market" },
+    { id: C.SET_LEGENDS, label: "Legends", note: "Feats and Fame: become a Legend" },
+  ];
+  return (
+    <fieldset className="sets" disabled={disabled}>
+      <legend>Expansions</legend>
+      {options.map((o) => (
+        <label key={o.id} className="check">
+          <input type="checkbox" checked={sets.includes(o.id)} onChange={() => toggle(o.id)} />
+          <span>
+            <b>{o.label}</b> <span className="muted">{o.note}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+export function SeatPicker({ seats, lo, hi, onChange, note, disabled }: { seats: number; lo: number; hi: number; onChange: (s: number) => void; note?: string; disabled?: boolean }) {
+  return (
+    <div className="seats">
+      <span>Players</span>
+      <button className="btn small" disabled={disabled || seats <= lo} onClick={() => onChange(seats - 1)} aria-label="Fewer players">−</button>
+      <b className="seat-count">{seats}</b>
+      <button className="btn small" disabled={disabled || seats >= hi} onClick={() => onChange(seats + 1)} aria-label="More players">+</button>
+      {note ? <span className="muted small">{note}</span> : null}
+    </div>
+  );
+}

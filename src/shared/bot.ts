@@ -1,0 +1,225 @@
+// A simple, rule-abiding AI. Port of bot_brain.gd. It fills empty seats, replaces
+// disconnected players and plays for anyone who is away too long.
+//
+// It only uses information its seat is allowed to know: its own hand and role,
+// plus everything public (the Sheriff, revealed roles, equipment, health).
+
+import * as C from "./cards";
+import * as Ch from "./characters";
+import * as R from "./roles";
+import { GameState, Phase, REASON_EMPORIO, RANDOM_HAND_CARD, type Action, type PlayerState } from "./game";
+import type { Card } from "./cards";
+
+/** How much a bot wants to keep a card when it must discard (higher = keep). */
+const KEEP_VALUE: Record<string, number> = {
+  [C.DODGE]: 9,
+  [C.TONIC]: 8,
+  [C.JAIL]: 1,
+  [C.DYNAMITE]: 1,
+  [C.SHOT]: 7,
+  [C.VOLLEY]: 6,
+  [C.STAMPEDE]: 6,
+  [C.STANDOFF]: 5,
+  [C.HEIST]: 5,
+  [C.WAGON]: 5,
+  [C.MUSTANG]: 4,
+  [C.BARREL]: 5,
+  [C.HIDEOUT]: 4,
+  [C.BINOCULAR]: 4,
+  [C.SOMBRERO]: 5,
+  [C.DERRINGER]: 4,
+  [C.PONY_EXPRESS]: 4,
+  [C.EMPORIO]: 5,
+  [C.SABOTAGE]: 4,
+  [C.STAGECOACH]: 4,
+  [C.SCOPE]: 3,
+  [C.LONG_RIFLE]: 3,
+  [C.RIFLE]: 3,
+  [C.REPEATER]: 3,
+  [C.CARBINE]: 2,
+  [C.SALOON]: 2,
+};
+
+/** Order in which a bot tries to play its cards during its turn. */
+const PLAY_ORDER = [
+  C.LONG_RIFLE, C.RIFLE, C.CARBINE, C.REPEATER,
+  C.MUSTANG, C.SCOPE, C.BARREL, C.EMPORIO, C.JAIL,
+  C.HIDEOUT, C.BINOCULAR, C.SOMBRERO, C.DERRINGER, C.PONY_EXPRESS,
+  C.WAGON, C.STAGECOACH,
+  C.TONIC, C.SALOON,
+  C.HEIST, C.SABOTAGE,
+  C.VOLLEY, C.STAMPEDE, C.STANDOFF,
+  C.SHOT,
+];
+
+/** Returns a legal action for `seat`, which must be the seat that acts next. */
+export function chooseAction(state: GameState, seat: number): Action {
+  switch (state.phase) {
+    case Phase.RESPOND:
+      return chooseResponse(state, seat);
+    case Phase.DISCARD:
+      return chooseDiscard(state, seat);
+    case Phase.PLAY:
+      return choosePlay(state, seat);
+    case Phase.DRAW:
+      return chooseDraw(state, seat);
+  }
+  return { type: "end_turn" };
+}
+
+/** Bots take the offered character with the most health (the first one on a tie). */
+export function botPick(p: PlayerState): string {
+  let best = p.offers[0];
+  for (const c of p.offers) if (Ch.baseHp(c) > Ch.baseHp(best)) best = c;
+  return best;
+}
+
+function chooseDraw(state: GameState, seat: number): Action {
+  const me = state.players[seat];
+  if (me.character === Ch.VERA_CUSTER && me.copied === "") {
+    const choice = state.getDrawChoices(seat).find((c) => c.type === "vera_copy");
+    if (choice) return choice;
+  }
+  switch (state.abilityOf(me)) {
+    case Ch.DUTCH_WILL: {
+      let worstId = me.dutchIds[0];
+      for (const card of me.hand) {
+        if (me.dutchIds.includes(card.id) && keepValue(card.kind) < keepValue(findKindById(me.hand, worstId))) worstId = card.id;
+      }
+      return { type: "dutch_discard", card_id: worstId };
+    }
+    case Ch.KIT_CARLSON: {
+      let best = state.kitLook[0];
+      for (const card of state.kitLook) if (keepValue(card.kind) > keepValue(best.kind)) best = card;
+      return { type: "kit_take", card_id: best.id };
+    }
+    case Ch.PEDRO_RAMIREZ:
+      if (state.discardPile.length > 0 && keepValue(state.discardPile[state.discardPile.length - 1].kind) >= 5) {
+        return { type: "draw_discard" };
+      }
+      break;
+    case Ch.LEGEND_KIT_CARLSON:
+      return { type: "legend_kit_keep" };
+    case Ch.LEGEND_JESSE_JONES: {
+      const take = state.getDrawChoices(seat).find((c) => c.type === "legend_jesse_take");
+      if (take) return take;
+      break;
+    }
+  }
+  return { type: "draw_deck" };
+}
+
+function chooseResponse(state: GameState, seat: number): Action {
+  if (String(state.pending.reason ?? "") === REASON_EMPORIO) {
+    // General Store: take the most useful revealed card.
+    const cards: Card[] = state.pending.cards;
+    let best = cards[0];
+    for (const card of cards) if (keepValue(card.kind) > keepValue(best.kind)) best = card;
+    return { type: "take_revealed", card_id: best.id };
+  }
+  if (String(state.pending.reason ?? "") === "brawl") {
+    const victim = state.players[Number(state.pending.victim)];
+    if (victim.weapon) return { type: "brawl_take", card_id: victim.weapon.id };
+    const eq = victim.takeableEquipment();
+    if (eq.length > 0) return { type: "brawl_take", card_id: eq[0].id };
+    return { type: "brawl_take", card_id: RANDOM_HAND_CARD };
+  }
+  const ids = Object.keys(state.getOptions(seat));
+  if (ids.length === 0) return { type: "respond", card_id: -1 };
+  return { type: "respond", card_id: Number(ids[0]) };
+}
+
+function chooseDiscard(state: GameState, seat: number): Action {
+  const hand = state.players[seat].hand;
+  let worst = hand[0];
+  for (const card of hand) if (keepValue(card.kind) < keepValue(worst.kind)) worst = card;
+  return { type: "discard", card_id: worst.id };
+}
+
+function choosePlay(state: GameState, seat: number): Action {
+  const me = state.players[seat];
+  const options = state.getOptions(seat);
+
+  // Chuck Wengam: losing a point to draw two is worth it while he is healthy.
+  if (state.abilityOf(me) === Ch.CHUCK_WENGAM && me.hp >= 3) return { type: "chuck_draw" };
+  // Sid Ketchum: trade two weak cards for a point of health.
+  if (state.canSidHeal(seat) && me.hand.length >= 3) {
+    const weakest = weakestCards(me.hand, 2);
+    return { type: "sid_heal", card_ids: [weakest[0].id, weakest[1].id] };
+  }
+
+  for (const kind of PLAY_ORDER) {
+    for (const card of me.hand) {
+      if (state.playKindOf(seat, card) !== kind || !(card.id in options)) continue;
+      if (!worthPlaying(state, seat, kind)) continue;
+      const targets = options[card.id];
+      if (targets.length === 0) return { type: "play", card_id: card.id };
+      const target = pickEnemy(state, seat, targets);
+      if (target === -1) continue;
+      return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target) };
+    }
+  }
+  return { type: "end_turn" };
+}
+
+function worthPlaying(state: GameState, seat: number, kind: string): boolean {
+  const me = state.players[seat];
+  if (C.isWeapon(kind)) {
+    if (kind === C.REPEATER) return me.weapon === null;
+    return C.weaponRange(kind) > state.weaponRange(seat);
+  }
+  if (kind === C.SALOON || kind === C.TONIC) return me.hp < me.maxHp;
+  return true;
+}
+
+/** Chooses who to attack among `targets`, or -1 if attacking any of them would hurt the bot's own team. */
+function pickEnemy(state: GameState, seat: number, targets: number[]): number {
+  const me = state.players[seat];
+  const warden = state.wardenSeat();
+  const preferred: number[] = [];
+  const acceptable: number[] = [];
+  for (const target of targets) {
+    const them = state.players[target];
+    const knownRole = target === warden || !them.alive ? them.role : "";
+    switch (me.role) {
+      case R.BANDIT:
+        if (target === warden) preferred.push(target);
+        else acceptable.push(target);
+        break;
+      case R.WARDEN:
+      case R.DEPUTY:
+        if (knownRole !== R.WARDEN) acceptable.push(target);
+        break;
+      case R.DRIFTER:
+        // Thin out everyone else first; save the Sheriff for last.
+        if (target !== warden || state.aliveCount() <= 2) acceptable.push(target);
+        break;
+    }
+  }
+  const pool = preferred.length > 0 ? preferred : acceptable;
+  if (pool.length === 0) return -1;
+  let best = pool[0];
+  for (const t of pool) if (state.players[t].hp < state.players[best].hp) best = t;
+  return best;
+}
+
+/** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */
+function pickCardToTake(state: GameState, target: number): number {
+  const them = state.players[target];
+  if (them.weapon) return them.weapon.id;
+  const eq = them.takeableEquipment();
+  if (eq.length > 0) return eq[0].id;
+  return RANDOM_HAND_CARD;
+}
+
+function findKindById(hand: Card[], id: number): string {
+  return hand.find((c) => c.id === id)?.kind ?? "";
+}
+
+function weakestCards(hand: Card[], count: number): Card[] {
+  return [...hand].sort((a, b) => keepValue(a.kind) - keepValue(b.kind)).slice(0, count);
+}
+
+function keepValue(kind: string): number {
+  return KEEP_VALUE[kind] ?? 1;
+}

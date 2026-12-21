@@ -1,0 +1,135 @@
+// One seat at the table: a paper nameplate with the player's portrait, name,
+// character, role (or "?" while hidden), health, hand size and cards in play.
+// Port of player_panel.gd. Click it to target the seat (when it is a valid
+// target) or to see the character; click a card in play to see what it does.
+
+import type { Card } from "../../shared/cards";
+import { Phase, type PublicPlayer, type View } from "../../shared/game";
+import * as R from "../../shared/roles";
+import { bulletArt, cardArt, cardName, characterName, faceArt, isBotName, playerName, ROLE_COLORS, ROLE_ICONS } from "../ui";
+
+export interface Callout {
+  text: string;
+  color: string;
+  key: number;
+}
+
+export function Seat({ player, view, targetable, compact, callout, onTarget, onInspectCharacter, onInspectCard, style }: {
+  player: PublicPlayer;
+  view: View;
+  targetable: boolean;
+  compact: boolean;
+  callout?: Callout;
+  onTarget: (seat: number) => void;
+  onInspectCharacter: (seat: number) => void;
+  onInspectCard: (card: Card, seat: number) => void;
+  style?: React.CSSProperties;
+}) {
+  const me = player.seat === view.my_seat;
+  const status = statusText(player, view);
+  const isActor = player.seat === view.actor_seat && view.phase !== Phase.GAME_OVER && view.phase !== Phase.CHOOSE_CHARACTER;
+  const inPlay: Card[] = [...(player.weapon ? [player.weapon] : []), ...player.equipment];
+  const role = player.role;
+  const bot = isBotName(player.name);
+  const classes = [
+    "seat",
+    me ? "me" : "",
+    !player.alive ? "out" : "",
+    isActor ? "actor" : "",
+    targetable ? "targetable" : "",
+    compact ? "compact" : "",
+  ].join(" ");
+
+  const click = () => {
+    if (targetable) onTarget(player.seat);
+    else if (player.character) onInspectCharacter(player.seat);
+  };
+
+  return (
+    <div
+      className={classes}
+      style={style}
+      onClick={click}
+      title={player.character ? `${characterName(player.character)}: click to see the card` : undefined}
+      role="button"
+      aria-label={`${playerName(player.name)}${targetable ? ", tap to target" : ""}`}
+    >
+      {callout ? (
+        <div className="callout" key={callout.key} style={{ background: callout.color }}>
+          {callout.text}
+        </div>
+      ) : null}
+      <div className="seat-head">
+        <div className="avatar">{player.character ? <img src={faceArt(player.character)} alt="" draggable={false} /> : <span>?</span>}</div>
+        <div className="seat-names">
+          <div className="seat-name">
+            {playerName(player.name)}
+            {me ? <span className="you"> (you)</span> : null}
+          </div>
+          <div className="seat-sub">
+            {status ? <span className={`status-tag ${status.toLowerCase()}`}>{status}</span> : null}
+            <span className="seat-character">
+              {bot ? "Bot · " : ""}
+              {player.character ? characterName(player.character) : view.phase === Phase.CHOOSE_CHARACTER ? "picking…" : "?"}
+            </span>
+          </div>
+        </div>
+        <div className="seat-role" title={role ? R.displayName(role) : "Role unknown"} style={{ background: role ? ROLE_COLORS[role] : "#7a6a55" }}>
+          {role ? <img src={ROLE_ICONS[role]} alt={R.displayName(role)} /> : <span>?</span>}
+        </div>
+      </div>
+      <div className="seat-row">
+        <Health hp={player.hp} max={player.max_hp} alive={player.alive} />
+        <span className="seat-stats">
+          {view.gold_rush ? <span className="gold-count" title="Gold nuggets">◆{player.gold}</span> : null}
+          {view.legends_on ? <span className="fame" title={player.legend ? "A Legend" : "Fame tokens"}>{player.legend ? "★ Legend" : `☆${player.fame}`}</span> : null}
+          <span title="Cards in hand">{player.hand_count} card{player.hand_count === 1 ? "" : "s"}</span>
+          {!me && player.alive && view.players[view.my_seat]?.alive ? <span title="Distance from you">dist {player.distance}</span> : null}
+        </span>
+      </div>
+      {inPlay.length > 0 ? (
+        <div className="in-play" onClick={(e) => e.stopPropagation()}>
+          {inPlay.map((card) => (
+            <button
+              key={card.id}
+              className={`mini ${isGreen(card, view) ? "green-wait" : ""}`}
+              title={`${cardName(card.kind)}: click to see what it does`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (targetable) onTarget(player.seat);
+                else onInspectCard(card, player.seat);
+              }}
+            >
+              <img src={cardArt(card.kind)} alt={cardName(card.kind)} draggable={false} />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function isGreen(card: Card, view: View): boolean {
+  return card.turn !== undefined && card.turn >= view.turn && ["sombrero", "derringer", "canteen", "ten_gallon_hat", "bible", "conestoga", "knife", "buffalo_rifle", "iron_plate"].includes(card.kind);
+}
+
+function Health({ hp, max, alive }: { hp: number; max: number; alive: boolean }) {
+  if (!alive) return <span className="health out-label">OUT</span>;
+  if (max === 0) return <span className="health" />;
+  return (
+    <span className="health" title={`${hp} of ${max} health`}>
+      {Array.from({ length: max }, (_, i) => (
+        <img key={i} src={bulletArt} className={i < hp ? "full" : "empty"} alt="" draggable={false} />
+      ))}
+    </span>
+  );
+}
+
+function statusText(player: PublicPlayer, view: View): string {
+  if (!player.alive) return "OUT";
+  if (view.phase === Phase.CHOOSE_CHARACTER) return view.choosing.includes(player.seat) ? "PICKING" : "";
+  if (view.phase === Phase.GAME_OVER) return "";
+  if (view.phase === Phase.RESPOND && player.seat === view.actor_seat) return "ANSWERING";
+  if (player.seat === view.current_seat) return "TURN";
+  return "";
+}
