@@ -558,6 +558,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         onInspectCharacter={(seat) => setPop({ kind: "character", seat })}
         onInspectCard={(card, seat) => setPop({ kind: "card", card, seat })}
         style={style}
+        hideRole={hideRole}
       />
     );
   });
@@ -768,7 +769,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
               <div className="pick-option" key={c}>
                 <CharacterCard character={c} width={170} />
                 <h3>{characterName(c)}</h3>
-                <span className="badge hp">{Ch.baseHp(c) + (me.role === R.WARDEN ? 1 : 0)} HEALTH</span>
+                <span className="badge hp">{Ch.baseHp(c) + (me.role === R.WARDEN && !hideRole ? 1 : 0)} HEALTH</span>
                 <p>{Ch.abilityText(c)}</p>
                 <button className="btn primary" onClick={() => doSend({ type: "pick_character", character: c })}>Play as {characterName(c)}</button>
               </div>

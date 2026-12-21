@@ -14,7 +14,7 @@ export interface Callout {
   key: number;
 }
 
-export function Seat({ player, view, targetable, compact, callout, onTarget, onInspectCharacter, onInspectCard, style }: {
+export function Seat({ player, view, targetable, compact, callout, onTarget, onInspectCharacter, onInspectCard, style, hideRole = false }: {
   player: PublicPlayer;
   view: View;
   targetable: boolean;
@@ -24,12 +24,14 @@ export function Seat({ player, view, targetable, compact, callout, onTarget, onI
   onInspectCharacter: (seat: number) => void;
   onInspectCard: (card: Card, seat: number) => void;
   style?: React.CSSProperties;
+  /** "Hide role": your own role shows as unknown, like everyone else's. */
+  hideRole?: boolean;
 }) {
   const me = player.seat === view.my_seat;
   const status = statusText(player, view);
   const isActor = player.seat === view.actor_seat && view.phase !== Phase.GAME_OVER && view.phase !== Phase.CHOOSE_CHARACTER;
   const inPlay: Card[] = [...(player.weapon ? [player.weapon] : []), ...player.equipment];
-  const role = player.role;
+  const role = me && hideRole && view.phase !== Phase.GAME_OVER ? "" : player.role;
   const bot = isBotName(player.name);
   const classes = [
     "seat",
