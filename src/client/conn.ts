@@ -51,6 +51,18 @@ export class OfflineConn implements Conn {
   }
 }
 
+/** Where the online server is: VITE_SERVER_URL when the site was built with one
+ *  (a static host such as GitHub Pages), otherwise the server that served this page. */
+export function serverUrl(): string {
+  const configured = import.meta.env.VITE_SERVER_URL as string | undefined;
+  if (configured) return configured;
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${location.host}/ws`;
+}
+
+/** Whether this copy of the site can play online: a static build needs VITE_SERVER_URL. */
+export const ONLINE_AVAILABLE = !import.meta.env.VITE_STATIC_SITE || !!import.meta.env.VITE_SERVER_URL;
+
 /** A table on the server, over a WebSocket. */
 export class OnlineConn implements Conn {
   readonly online = true;
@@ -59,8 +71,7 @@ export class OnlineConn implements Conn {
   private leaving = false;
 
   constructor(private onMessage: (msg: ServerMessage) => void) {
-    const scheme = location.protocol === "https:" ? "wss" : "ws";
-    this.ws = new WebSocket(`${scheme}://${location.host}/ws`);
+    this.ws = new WebSocket(serverUrl());
     this.ws.onopen = () => {
       for (const m of this.queue) this.ws.send(m);
       this.queue = [];

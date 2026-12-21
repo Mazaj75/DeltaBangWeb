@@ -20,6 +20,14 @@ On Windows, double-click `start-web.bat`: it does all three and opens the page.
 
 For development, `npm run dev` starts the server and Vite with hot reload (http://localhost:5173).
 
+## GitHub Pages
+
+Every push to `main` builds the site and puts it on GitHub Pages (`.github/workflows/pages.yml`).
+Pages serves files only: playing against bots works there. For online tables, run the server somewhere
+(see below) and set its WebSocket address, e.g. `wss://my-server.onrender.com/ws`, as the repository
+variable `SERVER_URL` (Settings > Secrets and variables > Actions > Variables); the next build turns
+online play on.
+
 ## Playing
 
 - **Play against bots** runs the whole game in your browser. Nothing goes over the network.

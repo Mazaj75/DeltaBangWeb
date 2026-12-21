@@ -7,6 +7,7 @@ import * as C from "../../shared/cards";
 import { GameState } from "../../shared/game";
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
+import { ONLINE_AVAILABLE } from "../conn";
 
 export interface OfflineSettings {
   seats: number;
@@ -101,6 +102,18 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
             <button className="btn primary big" onClick={() => onOffline({ seats, sets: offline.sets })}>
               Deal the cards
             </button>
+          </div>
+        ) : !ONLINE_AVAILABLE ? (
+          <div className="tab-page">
+            <div className="box">
+              <h3>Online play needs the game server</h3>
+              <p className="muted">
+                This copy of DELTA BANG is a static site, so it can't host tables by itself. Run the server
+                (<b>npm start</b> in the DeltaBangWeb repo, or a free Node host) and set its address as the
+                repository variable <b>SERVER_URL</b>; the site picks it up on the next build.
+              </p>
+              <button className="btn primary" onClick={() => setTab("bots")}>Play against bots</button>
+            </div>
           </div>
         ) : (
           <div className="tab-page online">
