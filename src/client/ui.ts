@@ -67,7 +67,7 @@ export function logKind(line: string): [string, string] {
   if (line.includes(" is hit") || line.includes("caught by") || line.includes("trampled") || line.includes("backs down") || line.includes("loses every card")) {
     return ["HIT", "#c4422c"];
   }
-  if (line.includes("dodges") || line.includes("turns them") || line.includes("fires back")) return ["DODGE", "#3f7ea6"];
+  if (line.includes("dodges") || line.includes("turns them") || line.includes("fires back") || line.includes("the Bang! misses")) return ["DODGE", "#3f7ea6"];
   if (line.includes("shoots at") || line.includes("Gatling!") || line.includes("Indiani!") || line.includes("Duello!") || line.includes("fires the") || line.includes("punches")) {
     return ["SHOT", "#a87328"];
   }

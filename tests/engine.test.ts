@@ -620,6 +620,63 @@ describe("characters", () => {
   });
 });
 
+describe("rules checked against the official BANG! FAQ", () => {
+  test("Slab the Killer: only his BANG! cards need two Mancato!", () => {
+    // FAQ Q19: a Gatling played by Slab the Killer needs only one Missed!.
+    const g = rig(FOUR, [Ch.SLAB_THE_KILLER]);
+    const dodge = give(g, 1, C.DODGE);
+    checkOk(play(g, 0, give(g, 0, C.VOLLEY)), "Slab fires a Gatling!");
+    check(g.pending.dodges_left === 1, "one Mancato! answers his Gatling!");
+    checkOk(respond(g, 1, dodge), "a single Mancato!");
+    check(g.getActorSeat() === 2, "and the Gatling! moves on to the next player");
+
+    // Dodge City FAQ Q04: Punch, Knife, Springfield, Howitzer, Pepperbox, Derringer need one.
+    const punch = rig(FOUR, [Ch.SLAB_THE_KILLER], BOTH);
+    checkOk(play(punch, 0, give(punch, 0, C.PUNCH), 1), "Slab punches");
+    check(punch.pending.dodges_left === 1, "one Mancato! answers his Punch");
+
+    const shot = rig(FOUR, [Ch.SLAB_THE_KILLER]);
+    checkOk(play(shot, 0, give(shot, 0, C.SHOT), 1), "Slab plays a BANG! card");
+    check(shot.pending.dodges_left === 2, "his BANG! card still needs two");
+  });
+
+  test("a Barrel is a draw!: Lucky Duke flips two cards for it", () => {
+    const state = rig(FOUR, [Ch.WILLY_THE_KID, Ch.LUCKY_DUKE]);
+    equip(state, 1, C.BARREL);
+    setCard(state, 0, "spades");
+    setCard(state, 1, "hearts");
+    checkOk(play(state, 0, give(state, 0, C.SHOT), 1), "a BANG! at Lucky Duke with a Barrel");
+    check(state.phase === Phase.PLAY, "the second card, a Heart, makes the BANG! miss");
+    check(state.totalCardCount() === C.deckSize(), "both flipped cards are discarded");
+
+    const plain = rig(FOUR, [Ch.WILLY_THE_KID, Ch.SID_KETCHUM]);
+    equip(plain, 1, C.BARREL);
+    setCard(plain, 0, "spades");
+    setCard(plain, 1, "hearts");
+    checkOk(play(plain, 0, give(plain, 0, C.SHOT), 1), "the same BANG! at someone else with a Barrel");
+    check(plain.phase === Phase.RESPOND, "everyone else flips one card only");
+  });
+
+  test("Sid Ketchum can discard two cards to survive a lethal hit", () => {
+    const state = rig(FOUR, [Ch.WILLY_THE_KID, Ch.SID_KETCHUM]);
+    state.players[1].hp = 1;
+    give(state, 1, C.STAGECOACH);
+    give(state, 1, C.MUSTANG);
+    checkOk(play(state, 0, give(state, 0, C.SHOT), 1), "a BANG! at Sid on his last life point");
+    checkOk(respond(state, 1), "Sid takes the hit");
+    check(state.players[1].alive && state.players[1].hp === 1, "he discards two cards and stays in the game");
+    check(state.players[1].hand.length === 0, "the two cards are gone");
+    check(state.totalCardCount() === C.deckSize(), "no cards lost");
+
+    const short = rig(FOUR, [Ch.WILLY_THE_KID, Ch.SID_KETCHUM]);
+    short.players[1].hp = 1;
+    give(short, 1, C.STAGECOACH);
+    checkOk(play(short, 0, give(short, 0, C.SHOT), 1), "a BANG! at Sid with one card");
+    checkOk(respond(short, 1), "Sid takes the hit");
+    check(!short.players[1].alive, "with fewer than two cards he is out");
+  });
+});
+
 describe("Dodge City", () => {
   test("deck", () => {
     check(C.deckSize(BOTH) === C.deckSize() + 40, "Dodge City adds 40 cards to the base 80");

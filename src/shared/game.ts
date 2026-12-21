@@ -187,6 +187,11 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** Which cards Sid Ketchum gives up first when he discards two to survive (lowest first). */
+function sidKeep(kind: string): number {
+  return kind === C.DODGE ? 3 : kind === C.SHOT ? 2 : 1;
+}
+
 const clone = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 
 export class GameState {
@@ -971,7 +976,7 @@ export class GameState {
         this.shotsThisTurn += 1;
         this.addLog(`${p.name} shoots at ${t.name}!`);
         if (seat === this.currentSeat && this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
-        this.bang(seat, target);
+        this.bang(seat, target, true);
         break;
       }
       case C.TONIC:
@@ -1274,9 +1279,10 @@ export class GameState {
     return "";
   }
 
-  /** A Bang! from `seat` at `target`: the target needs a Mancato! (two for Slab the Killer).
-   *  A Barrel that works counts as one Mancato!. */
-  private bang(seat: number, target: number): void {
+  /** A Bang! from `seat` at `target`: the target needs a Mancato!. A BANG! card from Slab the
+   *  Killer needs two; his other shots (Gatling!, Punch, Knife, Derringer...) need one, as the
+   *  official FAQ says. A Barrel that works counts as one Mancato!. */
+  private bang(seat: number, target: number, bangCard = false): void {
     const p = this.players[seat];
     const victim = this.players[target];
     if (this.abilityOf(p) === Ch.LEGEND_SLAB_THE_KILLER) {
@@ -1284,7 +1290,7 @@ export class GameState {
       this.damage(victim, 1, seat);
       return;
     }
-    let dodges = this.abilityOf(p) === Ch.SLAB_THE_KILLER ? 2 : 1;
+    let dodges = bangCard && this.abilityOf(p) === Ch.SLAB_THE_KILLER ? 2 : 1;
     if (this.barrelSaves(victim)) {
       dodges -= 1;
       if (dodges <= 0) return;
@@ -1574,8 +1580,8 @@ export class GameState {
       if (!this.players[seat].alive) continue;
       let needed = 1;
       if (str(this.pending.reason) === REASON_VOLLEY) {
+        // A Gatling! is not a BANG! card: Slab the Killer's ability does not apply to it.
         needed = Number(this.pending.dodges ?? 1);
-        if (this.players[Number(this.pending.attacker)].character === Ch.SLAB_THE_KILLER) needed = 2;
         if (this.barrelSaves(this.players[seat])) {
           needed -= 1;
           if (needed <= 0) continue;
@@ -1725,8 +1731,8 @@ export class GameState {
     if (p.hasEquipment(C.BARREL) && this.inFrontActive(p)) chances += 1;
     let saved = false;
     for (let i = 0; i < chances; i++) {
-      const card = this.flip();
-      if (card) this.discardPile.push(card);
+      // A Barrel is a "draw!": Lucky Duke flips two cards and keeps the better one.
+      const card = this.judge(p, C.BARREL);
       if (card && card.suit === "hearts") {
         saved = true;
         break;
@@ -1770,7 +1776,7 @@ export class GameState {
   }
 
   private judgmentGood(kind: string, card: Card): boolean {
-    if (kind === C.JAIL) return card.suit === "hearts";
+    if (kind === C.JAIL || kind === C.BARREL) return card.suit === "hearts";
     return !this.isExplosive(card);
   }
 
@@ -1913,6 +1919,15 @@ export class GameState {
         this.draw(p, 1);
         this.addLog(`${p.name} draws a card (Molly Stark).`);
       }
+    }
+
+    // Sid Ketchum may discard 2 cards to regain a life point at any time, also to survive.
+    // The cards he values least go first, as with the Birra above.
+    while (p.hp <= 0 && (this.abilityOf(p) === Ch.SID_KETCHUM || this.abilityOf(p) === Ch.LEGEND_SID_KETCHUM) && p.hand.length >= 2) {
+      const order = [...p.hand].sort((a, b) => sidKeep(a.kind) - sidKeep(b.kind));
+      for (const card of order.slice(0, 2)) this.discardPile.push(this.takeCard(p.hand, card.id)!);
+      p.hp = Math.min(p.hp + 1, p.maxHp);
+      this.addLog(`${p.name} discards two cards to stay on their feet (Sid Ketchum).`);
     }
 
     if (p.hp <= 0) {
