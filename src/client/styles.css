@@ -1705,10 +1705,12 @@ input:focus {
 }
 
 .deal-row {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  justify-content: space-between;
 }
 
 .test-field {
