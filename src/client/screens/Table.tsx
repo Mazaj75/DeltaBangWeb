@@ -91,6 +91,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   const resultsShown = useRef(false);
   const calloutKey = useRef(0);
   const areaRef = useRef<HTMLDivElement>(null);
+  const wasOval = useRef(false);
   const [area, setArea] = useState({ w: 900, h: 500 });
 
   const compact = size.w < 980 || size.h < 600;
@@ -658,12 +659,35 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   // Seats in turn order, starting with you.
   const place = view.order.indexOf(mySeat);
   const order = players.map((_, i) => players[view.order[(place + i) % players.length]]).filter((p) => !p.gone);
+  // The seats fit around a table of their own when there is room for them; otherwise they go in rows.
+  const others = order.length - 1;
+  const perSide = Math.floor(others / 2);
+  const oneOnTop = others % 2 === 1;
+  const extras = (view.gold_rush ? 66 : 0) + (view.legends_on ? 34 : 0) + (view.train ? 80 : 0);
+  // Once they do, small changes (a line more below the table) don't move everyone about.
+  const ovalNeeds = Math.max(perSide * 88 + 64, (oneOnTop ? 112 : 16) + 178);
+  const oval = phone && size.w >= 350 && area.h - extras >= ovalNeeds - (wasOval.current ? 40 : 0);
+  wasOval.current = oval;
+  /** The next player at the bottom left, up that side, over the top and down the right side. */
+  const ovalPlace = (i: number): React.CSSProperties => {
+    if (i === 0) return { left: "50%", bottom: 4, transform: "translateX(-50%)" };
+    const k = i - 1;
+    if (oneOnTop && k === perSide) return { left: "50%", top: 4, transform: "translateX(-50%)" };
+    const left = k < perSide;
+    const row = left ? perSide - 1 - k : k - perSide - (oneOnTop ? 1 : 0); // 0 is the highest
+    const side = { [left ? "left" : "right"]: 0 };
+    const inset = perSide === 2 ? "7%" : "0%";
+    // The plates at the ends grow towards the middle, so that cards in play never push them off the table.
+    if (perSide > 1 && row === 0) return { ...side, top: `calc(8px + ${inset})` };
+    if (perSide > 1 && row === perSide - 1) return { ...side, bottom: `calc(58px + ${inset})` };
+    return { ...side, top: "calc(50% - 25px)", transform: "translateY(-50%)" };
+  };
   const seatEls = order.map((p, i) => {
     const angle = Math.PI / 2 + (2 * Math.PI * i) / order.length;
     // Around the oval, kept inside the table area (a plate is about 236 x 96).
     const x = Math.min(Math.max(area.w / 2 + (area.w / 2 - 60) * Math.cos(angle), 122), area.w - 122);
     const y = Math.min(Math.max(area.h / 2 + (area.h / 2 - 34) * Math.sin(angle), 58), area.h - 52);
-    const style = compact ? (phone ? phoneCell(i, order.length) : undefined) : ({ left: x, top: y } as React.CSSProperties);
+    const style = compact ? (oval ? ovalPlace(i) : phone ? phoneCell(i, order.length) : undefined) : ({ left: x, top: y } as React.CSSProperties);
     return (
       <Seat
         key={p.seat}
@@ -672,6 +696,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         targetable={targets.includes(p.seat)}
         compact={compact}
         phone={phone}
+        oval={oval}
         callout={callouts[p.seat]}
         onTarget={onSeatTapped}
         onTargetCard={readyToAim && aimsAtCards ? onSeatCardTapped : undefined}
@@ -704,53 +729,15 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   // Wide layout: the middle fills the room between the seats at the top (an even
   // table has one straight above) and your own seat at the bottom.
   const middleStyle = compact ? undefined : ({ top: middleTop, bottom: 106 } as React.CSSProperties);
-  const middle = (
-    <div className="middle" style={middleStyle}>
-      <div className="piles">
-        <CardBack width={compact ? 46 : 58} count={view.deck_count} label={`${view.deck_count} cards in the deck`} />
-        {view.discard_top ? (
-          <CardFace card={view.discard_top} width={compact ? 46 : 58} title={`Discard pile: ${cardName(view.discard_top.kind)}`} onClick={() => setPop({ kind: "card", card: view.discard_top!, seat: -1 })} />
-        ) : (
-          <div className="card empty-pile" style={{ width: compact ? 46 : 58 }} />
-        )}
-        {view.events.map((e) => (
-          <EventCard key={e.id} id={e.id} width={compact ? 46 : 58} onClick={() => setPop({ kind: "event", id: e.id })} />
-        ))}
-      </div>
+  const trainEl = (
+    <>
       {view.train ? (
         <Train train={view.train} onStation={(id) => setPop({ kind: "station", id })} onCar={(card) => setPop({ kind: "card", card, seat: -5 })} onLoco={() => setPop({ kind: "loco" })} />
       ) : null}
-      <div className={`banner mood-${status.mood}`} key={status.head + status.body}>
-        <div className="banner-head">{status.head}</div>
-        {status.body ? <div className="banner-body">{status.body}</div> : null}
-        {status.cards?.length ? (
-          <div className="store">
-            {status.cards.map((card, i) => (
-              <div className="store-card" key={card.id}>
-                <CardFace card={card} width={compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : undefined} />
-                {status.labels?.[i] ? <span>{cleanText(status.labels[i])}</span> : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </div>
-      {phone && view.phase !== Phase.CHOOSE_CHARACTER ? (
-        <div className="last-move">
-          {view.draws.map((d, i) => (
-            <div className="draw-shown" key={`${view.log_total}-${i}`}>
-              {d.cards.map((c) => (
-                <CardFace key={c.id} card={c} width={40} className={c.id === d.chosen ? (d.good ? "draw-good" : "draw-bad") : "draw-other"} onClick={() => setPop({ kind: "card", card: c, seat: -3 })} />
-              ))}
-              <span>
-                <b>{d.seat === mySeat ? "You" : name(d.seat)}</b> “draw!” for {drawFor(d.kind)}
-                <br />
-                <b className={d.good ? "good" : "bad"}>{drawResult(d.kind, d.good)}</b>
-              </span>
-            </div>
-          ))}
-          {feed[0] && view.draws.length === 0 ? <LogLine key={view.log_total} line={feed[0]} names={players.map((p) => p.name)} myName={me.name} faded={0} /> : null}
-        </div>
-      ) : null}
+    </>
+  );
+  const goodsEl = (
+    <>
       {view.gold_rush && view.market.length ? (
         <div className="market" title="Gold Rush: equipment for sale">
           <span className="market-label">Market · heap ◆{view.gold_heap}</span>
@@ -768,6 +755,60 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
           ))}
         </div>
       ) : null}
+    </>
+  );
+  // On the small table the middle is narrow: cards to pick from come up in front of it, and what
+  // the expansions add goes above it.
+  const onTop = oneOnTop ? order[perSide + 1] : undefined;
+  const ovalTop = !onTop ? 16 : onTop.equipment.length > 0 || onTop.weapon ? 112 : 78;
+  const ovalRoom = area.h - extras - ovalTop - 78;
+  const bigChoice = oval && !!status.cards?.length && !!status.playable;
+  const middle = (
+    <div className={`middle ${bigChoice ? "choosing" : ""}`} style={oval ? { top: ovalTop } : middleStyle}>
+      {oval && ovalRoom < (view.draws.length ? 250 : 170) ? null : <div className="piles">
+        <CardBack width={compact ? 46 : 58} count={view.deck_count} label={`${view.deck_count} cards in the deck`} />
+        {view.discard_top ? (
+          <CardFace card={view.discard_top} width={compact ? 46 : 58} title={`Discard pile: ${cardName(view.discard_top.kind)}`} onClick={() => setPop({ kind: "card", card: view.discard_top!, seat: -1 })} />
+        ) : (
+          <div className="card empty-pile" style={{ width: compact ? 46 : 58 }} />
+        )}
+        {view.events.map((e) => (
+          <EventCard key={e.id} id={e.id} width={compact ? 46 : 58} onClick={() => setPop({ kind: "event", id: e.id })} />
+        ))}
+      </div>}
+      {oval ? null : trainEl}
+      <div className={`banner mood-${status.mood}`} key={status.head + status.body}>
+        <div className="banner-head">{status.head}</div>
+        {status.body ? <div className="banner-body">{status.body}</div> : null}
+        {status.cards?.length ? (
+          <div className="store">
+            {status.cards.map((card, i) => (
+              <div className="store-card" key={card.id}>
+                <CardFace card={card} width={oval && !bigChoice ? 34 : compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : undefined} />
+                {status.labels?.[i] ? <span>{cleanText(status.labels[i])}</span> : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {phone && view.phase !== Phase.CHOOSE_CHARACTER ? (
+        <div className="last-move">
+          {(oval ? view.draws.slice(-1) : view.draws).map((d, i) => (
+            <div className="draw-shown" key={`${view.log_total}-${i}`}>
+              {d.cards.map((c) => (
+                <CardFace key={c.id} card={c} width={40} className={c.id === d.chosen ? (d.good ? "draw-good" : "draw-bad") : "draw-other"} onClick={() => setPop({ kind: "card", card: c, seat: -3 })} />
+              ))}
+              <span>
+                <b>{d.seat === mySeat ? "You" : name(d.seat)}</b> “draw!” for {drawFor(d.kind)}
+                <br />
+                <b className={d.good ? "good" : "bad"}>{drawResult(d.kind, d.good)}</b>
+              </span>
+            </div>
+          ))}
+          {feed[0] && view.draws.length === 0 ? <LogLine key={view.log_total} line={feed[0]} names={players.map((p) => p.name)} myName={me.name} faded={0} /> : null}
+        </div>
+      ) : null}
+      {oval ? null : goodsEl}
       {showFeed ? (
         <div className="feed">
           {feed.map((line, i) => (
@@ -779,7 +820,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   );
 
   return (
-    <div className={`table-screen ${compact ? "compact" : "wide"}`}>
+    <div className={`table-screen ${compact ? "compact" : "wide"} ${oval ? "has-oval" : ""}`}>
       <header className="top-bar">
         <span className="brand">DELTA BANG</span>
         <span className="turn-no">{view.phase === Phase.CHOOSE_CHARACTER ? "Before the deal" : `Turn ${view.turn}`}</span>
@@ -804,8 +845,21 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         <div className="table-area" ref={areaRef}>
           {compact ? (
             <>
-              {middle}
-              <div className={`seat-grid ${phone ? "ring" : ""}`}>{seatEls}</div>
+              {oval ? (
+                <>
+                {extras ? <div className="oval-extras">{trainEl}{goodsEl}</div> : null}
+                <div className="oval">
+                  <div className="felt" />
+                  {seatEls}
+                  {middle}
+                </div>
+                </>
+              ) : (
+                <>
+                  {middle}
+                  <div className={`seat-grid ${phone ? "ring" : ""}`}>{seatEls}</div>
+                </>
+              )}
             </>
           ) : (
             <>

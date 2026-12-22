@@ -2563,3 +2563,196 @@ input:focus {
     right: 4px;
   }
 }
+
+/* ------------------------------------------------- phone: seats around a table */
+
+.has-oval .table-area {
+  padding: 4px 4px 2px;
+  gap: 4px;
+  overflow: hidden;
+}
+.compact .table-area > .oval {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+}
+.oval .felt {
+  inset: 24px 28px 26px;
+  border-width: 9px;
+  border-radius: 170px;
+  box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.55), 0 0 0 2px var(--wood-dark), 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+.oval-extras {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.seat.plate {
+  position: absolute;
+  width: 114px;
+  padding: 4px 5px;
+  border-radius: 8px;
+}
+.seat.plate.me {
+  width: 146px;
+}
+.seat.plate .seat-head {
+  gap: 5px;
+}
+.seat.plate .avatar {
+  width: 28px;
+  height: 28px;
+}
+.seat.plate .seat-name {
+  font-size: 14px;
+}
+.seat.plate .seat-sub {
+  font-size: 11px;
+}
+.seat.plate .status-tag {
+  font-size: 9px;
+}
+.seat.plate .seat-role {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  width: 21px;
+  height: 21px;
+  font-size: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--seat);
+}
+.seat.plate .seat-role img {
+  width: 14px;
+  height: 14px;
+}
+.seat.plate .seat-row {
+  margin-top: 3px;
+  gap: 3px;
+  font-size: 11px;
+}
+.seat.plate .seat-stats {
+  gap: 4px;
+  align-items: center;
+}
+.seat.plate .health {
+  gap: 0;
+}
+.seat.plate .health img {
+  width: 9.5px;
+  height: 8px;
+}
+.seat.plate.me .health img {
+  width: 15px;
+}
+.hand-n {
+  min-width: 15px;
+  padding: 1px 2px;
+  border: 1px solid #f4e6c8;
+  outline: 1px solid var(--ink-soft);
+  border-radius: 2px;
+  background: #8e2f20;
+  color: #fff;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+}
+.seat.plate .dist-badge {
+  padding: 0 4px;
+}
+.seat.plate .in-play {
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin-top: 4px;
+}
+.seat.plate .mini {
+  width: auto;
+  flex: 0 1 20px;
+  height: 31px;
+  min-width: 0;
+  aspect-ratio: auto;
+}
+.seat.plate .callout {
+  top: -13px;
+  right: auto;
+  left: 6px;
+  font-size: 10px;
+  padding: 1px 5px;
+}
+.oval .middle {
+  position: absolute;
+  left: 122px;
+  right: 122px;
+  bottom: 78px;
+  width: auto;
+  max-width: none;
+  gap: 6px;
+  overflow: visible;
+  pointer-events: none;
+}
+.compact .oval .middle .piles {
+  display: flex;
+  gap: 8px;
+}
+.oval .banner {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  text-shadow: 0 1px 3px #000;
+}
+.oval .banner-head {
+  font-size: 18px;
+}
+.compact .oval .banner-body {
+  font-size: 13px;
+  line-height: 1.2;
+}
+.oval .banner.mood-danger .banner-head,
+.oval .banner.mood-lose .banner-head {
+  color: #ff9a80;
+}
+.oval .last-move {
+  margin: 0;
+  min-height: 0;
+  font-size: 12.5px;
+  text-align: center;
+  text-shadow: 0 1px 3px #000;
+}
+.oval .last-move .log-tag {
+  display: none;
+}
+.oval .last-move .log-line {
+  display: block;
+}
+.oval .last-move .log-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.oval .draw-shown {
+  flex-wrap: wrap;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+  font-size: 12px;
+}
+/* Cards to choose from: in front of the table, as wide as the screen allows. */
+.oval .middle.choosing {
+  left: 10px;
+  right: 10px;
+  z-index: 6;
+}
+.compact .oval .middle.choosing .piles,
+.oval .choosing .last-move {
+  display: none;
+}
+.oval .choosing .banner {
+  padding: 10px;
+  border: 2px solid var(--highlight);
+  background: rgba(20, 12, 6, 0.95);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7);
+}

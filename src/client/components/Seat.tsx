@@ -16,13 +16,15 @@ export interface Callout {
   key: number;
 }
 
-export function Seat({ player, view, targetable, compact, phone = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, style, hideRole = false }: {
+export function Seat({ player, view, targetable, compact, phone = false, oval = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, style, hideRole = false }: {
   player: PublicPlayer;
   view: View;
   targetable: boolean;
   compact: boolean;
   /** Narrow phone layout: no "Bot ·" prefix, the distance as a badge. */
   phone?: boolean;
+  /** Phone, seats around a table: a small plate, the role on its corner. */
+  oval?: boolean;
   callout?: Callout;
   onTarget: (seat: number) => void;
   /** Set while a card like Cat Balou is being aimed: a tap on a card in play picks that card. */
@@ -46,6 +48,7 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
     isActor ? "actor" : "",
     targetable ? "targetable" : "",
     compact ? "compact" : "",
+    oval ? "plate" : "",
   ].join(" ");
 
   const click = () => {
@@ -72,10 +75,10 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
         <div className="seat-names">
           <div className="seat-name">
             {playerName(player.name)}
-            {me ? <span className="you"> (you)</span> : null}
+            {me && !oval ? <span className="you"> (you)</span> : null}
           </div>
           <div className="seat-sub">
-            {status ? <span className={`status-tag ${status.toLowerCase()}`}>{status}</span> : null}
+            {status && (!oval || status === "ANSWERING") ? <span className={`status-tag ${status.toLowerCase()}`}>{status}</span> : null}
             <span className="seat-character">
               {bot && !phone ? "Bot · " : ""}
               {player.character ? characterName(player.character) : view.phase === Phase.CHOOSE_CHARACTER ? "picking…" : "?"}
@@ -92,7 +95,7 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
           {view.gold_rush ? <span className="gold-count" title="Gold nuggets">◆{player.gold}</span> : null}
           {view.legends_on ? <span className="fame" title={player.legend ? "A Legend" : "Fame tokens"}>{player.legend ? "★ Legend" : `☆${player.fame}`}</span> : null}
           {view.armed && player.load > 0 ? <LoadCount load={player.load} /> : null}
-          <span title="Cards in hand">{player.hand_count} card{player.hand_count === 1 ? "" : "s"}</span>
+          {oval ? <span className="hand-n" title="Cards in hand">{player.hand_count}</span> : <span title="Cards in hand">{player.hand_count} card{player.hand_count === 1 ? "" : "s"}</span>}
           {!me && player.alive && view.players[view.my_seat]?.alive ? (
             phone ? <span className="dist-badge" title="Distance from you">↔ {player.distance}</span> : <span title="Distance from you">dist {player.distance}</span>
           ) : null}
