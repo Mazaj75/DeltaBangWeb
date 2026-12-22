@@ -14,11 +14,13 @@ export interface Callout {
   key: number;
 }
 
-export function Seat({ player, view, targetable, compact, callout, onTarget, onInspectCharacter, onInspectCard, style, hideRole = false }: {
+export function Seat({ player, view, targetable, compact, phone = false, callout, onTarget, onInspectCharacter, onInspectCard, style, hideRole = false }: {
   player: PublicPlayer;
   view: View;
   targetable: boolean;
   compact: boolean;
+  /** Narrow phone layout: no "Bot ·" prefix, the distance as a badge. */
+  phone?: boolean;
   callout?: Callout;
   onTarget: (seat: number) => void;
   onInspectCharacter: (seat: number) => void;
@@ -71,7 +73,7 @@ export function Seat({ player, view, targetable, compact, callout, onTarget, onI
           <div className="seat-sub">
             {status ? <span className={`status-tag ${status.toLowerCase()}`}>{status}</span> : null}
             <span className="seat-character">
-              {bot ? "Bot · " : ""}
+              {bot && !phone ? "Bot · " : ""}
               {player.character ? characterName(player.character) : view.phase === Phase.CHOOSE_CHARACTER ? "picking…" : "?"}
             </span>
           </div>
@@ -86,7 +88,9 @@ export function Seat({ player, view, targetable, compact, callout, onTarget, onI
           {view.gold_rush ? <span className="gold-count" title="Gold nuggets">◆{player.gold}</span> : null}
           {view.legends_on ? <span className="fame" title={player.legend ? "A Legend" : "Fame tokens"}>{player.legend ? "★ Legend" : `☆${player.fame}`}</span> : null}
           <span title="Cards in hand">{player.hand_count} card{player.hand_count === 1 ? "" : "s"}</span>
-          {!me && player.alive && view.players[view.my_seat]?.alive ? <span title="Distance from you">dist {player.distance}</span> : null}
+          {!me && player.alive && view.players[view.my_seat]?.alive ? (
+            phone ? <span className="dist-badge" title="Distance from you">↔ {player.distance}</span> : <span title="Distance from you">dist {player.distance}</span>
+          ) : null}
         </span>
       </div>
       {inPlay.length > 0 ? (

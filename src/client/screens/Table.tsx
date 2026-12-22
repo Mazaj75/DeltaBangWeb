@@ -538,6 +538,23 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     else document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
+  // On a phone the seats sit in a horseshoe, in table order: you at the bottom, the next
+  // player bottom-left, then up the left side, across the top and down the right side to
+  // the player before you (bottom-right). So the rows read as distance: nearest at the bottom.
+  const phone = compact && size.w < 700;
+  const phoneCell = (i: number, n: number): React.CSSProperties => {
+    const others = n - 1;
+    const perSide = Math.floor(others / 2);
+    const top = others % 2 === 1 ? 1 : 0; // an odd one out sits alone at the top
+    const rows = perSide + top;
+    if (i === 0) return { gridColumn: "1 / span 2", gridRow: rows + 1 };
+    const k = i - 1;
+    if (k < perSide) return { gridColumn: 1, gridRow: rows - k };
+    if (top && k === perSide) return { gridColumn: "1 / span 2", gridRow: 1, justifySelf: "center", width: "min(100%, 260px)" };
+    const j = k - perSide - top;
+    return { gridColumn: 2, gridRow: top + 1 + j };
+  };
+
   // Seats in turn order, starting with you.
   const order = players.map((_, i) => players[(mySeat + i) % players.length]);
   const seatEls = order.map((p, i) => {
@@ -545,7 +562,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     // Around the oval, kept inside the table area (a plate is about 236 x 96).
     const x = Math.min(Math.max(area.w / 2 + (area.w / 2 - 60) * Math.cos(angle), 122), area.w - 122);
     const y = Math.min(Math.max(area.h / 2 + (area.h / 2 - 34) * Math.sin(angle), 58), area.h - 52);
-    const style = compact ? undefined : ({ left: x, top: y } as React.CSSProperties);
+    const style = compact ? (phone ? phoneCell(i, order.length) : undefined) : ({ left: x, top: y } as React.CSSProperties);
     return (
       <Seat
         key={p.seat}
@@ -553,6 +570,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         view={view}
         targetable={targets.includes(p.seat)}
         compact={compact}
+        phone={phone}
         callout={callouts[p.seat]}
         onTarget={onTarget}
         onInspectCharacter={(seat) => setPop({ kind: "character", seat })}
@@ -652,7 +670,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           {compact ? (
             <>
               {middle}
-              <div className="seat-grid">{seatEls}</div>
+              <div className={`seat-grid ${phone ? "ring" : ""}`}>{seatEls}</div>
+              {phone ? <p className="ring-hint">Seats are in table order: your neighbours sit next to you at the bottom.</p> : null}
             </>
           ) : (
             <>
@@ -763,11 +782,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       ) : null}
       {pop?.kind === "pick" && view.phase === Phase.CHOOSE_CHARACTER && view.offers.length > 0 ? (
         <Overlay title="Pick your character" onClose={() => setPop(null)} width={720}>
-          <p>The game dealt you two characters. Pick the one you'll play: it sets your health and gives you an ability for the whole game. Everyone picks at the same time.</p>
+          <p className="pick-intro">The game dealt you two characters. Pick the one you'll play: it sets your health and gives you an ability for the whole game. Everyone picks at the same time.</p>
           <div className="pick-grid">
             {view.offers.map((c) => (
               <div className="pick-option" key={c}>
-                <CharacterCard character={c} width={170} />
+                <CharacterCard character={c} width={size.w < 560 ? 110 : 170} />
                 <h3>{characterName(c)}</h3>
                 <span className="badge hp">{Ch.baseHp(c) + (me.role === R.WARDEN && !hideRole ? 1 : 0)} HEALTH</span>
                 <p>{Ch.abilityText(c)}</p>
