@@ -7,19 +7,31 @@
 //   Good to know    the special rules, one line each
 //   Characters      name, health and ability
 
+import { useRef, useState } from "react";
 import * as C from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import * as R from "../../shared/roles";
 import * as Ev from "../../shared/events";
+import * as F from "../../shared/feats";
 import { CardFace, CharacterCard, EventCard, RoleCard } from "./Cards";
 import { shortText, typeBadge } from "../ui";
 
-const labelled = (ids: string[]) => ids.map((id) => ({ id, label: C.SET_NAMES[id] }));
-const CARD_SETS = labelled([C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH, C.SET_VALLEY, C.SET_ARMED]);
-const CHARACTER_SETS = labelled([C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH, C.SET_WILD_WEST, C.SET_VALLEY, C.SET_ARMED]);
-const EVENT_SETS = labelled([C.SET_HIGH_NOON, C.SET_FISTFUL, C.SET_WILD_WEST]);
+/** The sets that have something to show, so a new expansion turns up here by itself. */
+const setsWith = (has: (set: string) => boolean) => C.ALL_SETS.filter(has).map((id) => ({ id, label: C.SET_NAMES[id] }));
+const CARD_SETS = setsWith((set) => Object.keys(C.CARDS).some((kind) => C.setOf(kind) === set));
+const CHARACTER_SETS = setsWith((set) => set in Ch.SET_CHARACTERS || set === C.SET_LEGENDS);
+const EVENT_SETS = setsWith((set) => Ev.eventsOf(set).length > 0);
+const FILTERS = setsWith((set) => [...CARD_SETS, ...CHARACTER_SETS, ...EVENT_SETS].some((s) => s.id === set));
 
 export function Rules() {
+  const [filter, setFilter] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const only = (sets: { id: string; label: string }[]) => sets.filter((s) => !filter || s.id === filter);
+  const choose = (id: string) => {
+    setFilter(id);
+    // Back to the top of the list: what was on the screen may be gone.
+    requestAnimationFrame(() => list.current?.scrollIntoView({ block: "start" }));
+  };
   return (
     <div className="rules">
       <Section title="How to win" intro="Everyone gets a secret role. Only the Sheriff's is shown to all.">
@@ -72,8 +84,26 @@ export function Rules() {
         </div>
       </Section>
 
+      <Section title="Good to know" intro="">
+        <ul className="rules-notes">
+          <li><b>Out of health?</b> A Birra in your hand is drunk automatically to save you (not when only 2 players are left).</li>
+          <li><b>Bounty</b> Whoever eliminates an Outlaw draws 3 cards.</li>
+          <li><b>Friendly fire</b> A Sheriff who eliminates their own Deputy discards every card.</li>
+          <li><b>Away from the table</b> After 60 seconds without a move, a bot plays for you until you act again.</li>
+          <li><b>Dropped out?</b> Join the same table again with the same name and you get your seat back.</li>
+        </ul>
+      </Section>
+
+      <div className="rules-list" ref={list}>
+      <div className="rules-filter" role="group" aria-label="Show the cards of">
+        {[{ id: "", label: "All" }, ...FILTERS].map((o) => (
+          <button key={o.id} className={filter === o.id ? "active" : ""} aria-pressed={filter === o.id} onClick={() => choose(o.id)}>{o.label}</button>
+        ))}
+      </div>
+
+      {only(CARD_SETS).length > 0 ? (
       <Section title="Cards" intro="Brown cards are played once. Blue cards stay in front of you. Weapons replace your last one. Green cards can be used from your next turn. Orange cards are blue cards that run on Loads.">
-        {CARD_SETS.map((set) => (
+        {only(CARD_SETS).map((set) => (
           <div key={set.id}>
             <h4 className="rules-set">{set.label}</h4>
             <div className="rules-cards">
@@ -99,9 +129,11 @@ export function Rules() {
           </div>
         ))}
       </Section>
+      ) : null}
 
+      {only(EVENT_SETS).length > 0 ? (
       <Section title="Events" intro="High Noon and A Fistful of Cards: a new event starts each time the turn comes back to the Sheriff, from the second round on, and lasts until the next one. Wild West Show: a new event starts each time a Diligenza or Wells Fargo is played.">
-        {EVENT_SETS.map((set) => (
+        {only(EVENT_SETS).map((set) => (
           <div key={set.id}>
             <h4 className="rules-set">{set.label}</h4>
             <div className="rules-cards">
@@ -118,7 +150,9 @@ export function Rules() {
           </div>
         ))}
       </Section>
+      ) : null}
 
+      {!filter || filter === C.SET_ARMED ? (
       <Section title="Loads (Armed & Dangerous)" intro="">
         <ul className="rules-notes">
           <li><b>Orange cards</b> come into play with 3 Loads. Using one costs the Loads shown on it; when the last one is gone, the card is discarded.</li>
@@ -126,22 +160,22 @@ export function Rules() {
           <li><b>Upgrades</b> Some brown cards do more if you pay Loads when you play them. You are asked; the Loads come from your character first.</li>
         </ul>
       </Section>
+      ) : null}
 
-      <Section title="Good to know" intro="">
+      {!filter || filter === C.SET_LEGENDS ? (
+      <Section title="Feats (Legends)" intro="Perform a Feat to put your Fame tokens on it. With none left, you become a Legend.">
         <ul className="rules-notes">
-          <li><b>Out of health?</b> A Birra in your hand is drunk automatically to save you (not when only 2 players are left).</li>
-          <li><b>Bounty</b> Whoever eliminates an Outlaw draws 3 cards.</li>
-          <li><b>Friendly fire</b> A Sheriff who eliminates their own Deputy discards every card.</li>
-          <li><b>Away from the table</b> After 60 seconds without a move, a bot plays for you until you act again.</li>
-          <li><b>Dropped out?</b> Join the same table again with the same name and you get your seat back.</li>
+          {F.ALL.map((kind) => <li key={kind}><b>{F.nameOf(kind)}</b> {F.textOf(kind)}</li>)}
         </ul>
       </Section>
+      ) : null}
 
+      {only(CHARACTER_SETS).length > 0 ? (
       <Section title="Characters" intro="Each player picks one of two. It sets your health and gives one ability that is always on.">
-        {CHARACTER_SETS.map((set) => (
+        {only(CHARACTER_SETS).map((set) => (
           <div key={set.id}>
             <h4 className="rules-set">{set.label}</h4>
-            {Ch.SET_CHARACTERS[set.id]
+            {(Ch.SET_CHARACTERS[set.id] ?? Ch.legendIds())
               .map((id) => (
                 <div className="rules-character" key={id}>
                   <CharacterCard character={id} width={64} />
@@ -154,6 +188,8 @@ export function Rules() {
           </div>
         ))}
       </Section>
+      ) : null}
+      </div>
     </div>
   );
 }

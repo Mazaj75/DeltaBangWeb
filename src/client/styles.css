@@ -1897,3 +1897,43 @@ input:focus {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* Rules: which set's cards to show. Stays in view while you scroll through them. */
+.rules-filter {
+  position: sticky;
+  top: -6px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 14px 0 10px;
+  background: var(--panel);
+  border-bottom: 1px solid #5a4330;
+  scrollbar-width: none;
+}
+.rules-filter::-webkit-scrollbar {
+  display: none;
+}
+.rules-filter button {
+  flex: none;
+  min-height: 36px;
+  padding: 4px 13px;
+  border: 1px solid #6a4c33;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--paper);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.rules-filter button.active {
+  border-color: var(--highlight);
+  background: var(--highlight);
+  color: #2a1a0d;
+  font-weight: 700;
+}
+@media (min-width: 700px) {
+  .rules-filter {
+    flex-wrap: wrap;
+  }
+}
