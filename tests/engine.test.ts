@@ -1483,3 +1483,27 @@ test("the only Deputy shoots anyone but the Sheriff, even in the first round", (
   }
   throw new Error("no deal with a target in range");
 });
+
+test("a Sheriff with no Deputies shoots in the first round, but only once", () => {
+  for (let seed = 1; seed < 300; seed++) {
+    const s = new GameState();
+    s.setup(["A", "B", "C", "D"], seed, false);
+    const sh = s.wardenSeat();
+    s.currentSeat = sh;
+    s.phase = Phase.PLAY;
+    s.players[sh].hand = [
+      { id: 9001, kind: C.SHOT, suit: "spades", rank: 5 } as any,
+      { id: 9002, kind: C.STANDOFF, suit: "spades", rank: 6 } as any,
+      { id: 9003, kind: C.VOLLEY, suit: "spades", rank: 7 } as any,
+    ];
+    if ((s.getOptions(sh)[9001] ?? []).length === 0) continue;
+    const first = chooseAction(s, sh);
+    expect(first.type).toBe("play");
+    if (first.type === "play") expect(first.card_id).not.toBe(9003);
+    s.noteHostility(sh, (first as any).target);
+    // After one attack he holds fire for the rest of the first round.
+    expect(chooseAction(s, sh).type).toBe("end_turn");
+    return;
+  }
+  throw new Error("no deal with a target in range");
+});

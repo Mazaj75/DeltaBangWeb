@@ -169,6 +169,9 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
     return C.weaponRange(kind) > state.weaponRange(seat);
   }
   if (kind === C.SALOON || kind === C.TONIC) return me.hp < me.maxHp;
+  // A lone lawman stays tame in the first round: no cards that wound everyone at once.
+  if ((kind === C.VOLLEY || kind === C.STAMPEDE || kind === C.HOWITZER) &&
+    isLoneLawman(state, seat) && state.turnNumber <= state.players.length) return false;
   return true;
 }
 
@@ -178,7 +181,8 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
  * whom so far (state.hostility). So, like real players:
  * - the Sheriff and Deputies don't shoot blindly in the first round; they go after players who
  *   have attacked the Sheriff (or them), and only later pick someone when nobody has shown
- *   their hand (a lone Deputy knows everyone but the Sheriff is an enemy, so he shoots freely);
+ *   their hand. A lone lawman (the only Deputy, or a Sheriff with no Deputies) knows everyone
+ *   else is an enemy and shoots freely, but in the first round wounds at most one player, once;
  * - Outlaws go for the Sheriff, then for whoever defends him;
  * - the Renegade lies low in the first round, then thins out everyone but the Sheriff;
  * - everyone holds a grudge against whoever attacked them;
@@ -204,11 +208,12 @@ function pickEnemy(state: GameState, seat: number, targets: number[]): number {
     if (lawful) {
       if (known === R.WARDEN) continue; // never shoot the Sheriff
       score += (me.role === R.WARDEN ? 3 : 1.5) * againstLaw(t) - forLaw(t);
-      // The only Deputy in the game knows everyone but the Sheriff is against him.
-      const onlyDeputy = me.role === R.DEPUTY &&
-        state.players.filter((p) => p.role === R.DEPUTY).length === 1;
-      if (onlyDeputy) score += 1;
-      else if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
+      // A lone lawman knows everyone but the Sheriff is against him, so he shoots freely, but
+      // in the first round he wounds at most one player, once.
+      if (isLoneLawman(state, seat)) {
+        if (firstRound && attacksThisRound(state, seat) > 0) continue;
+        score += 1;
+      } else if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
     } else if (me.role === R.BANDIT) {
       if (known === R.WARDEN) score += 6 + (them.maxHp - them.hp);
       else score += 2 * forLaw(t) - 2 * againstLaw(t);
@@ -229,6 +234,18 @@ function pickEnemy(state: GameState, seat: number, targets: number[]): number {
   const top = Math.max(...scored.map(([, sc]) => sc));
   const best = scored.filter(([, sc]) => top - sc < 0.5).map(([t]) => t);
   return best[(state.turnNumber * 7 + seat * 3) % best.length];
+}
+
+/** The only Deputy in the game, or a Sheriff with no Deputies: everyone else is an enemy. */
+function isLoneLawman(state: GameState, seat: number): boolean {
+  const role = state.players[seat].role;
+  const deputies = state.players.filter((p) => p.role === R.DEPUTY).length;
+  return (role === R.DEPUTY && deputies === 1) || (role === R.WARDEN && deputies === 0);
+}
+
+/** How many targeted attacks this bot has made so far (they all count in the first round). */
+function attacksThisRound(state: GameState, seat: number): number {
+  return (state.hostility[seat] ?? []).reduce((a, b) => a + b, 0);
 }
 
 /** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */
