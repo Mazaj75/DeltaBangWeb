@@ -671,10 +671,6 @@ input:focus {
   color: var(--muted);
 }
 
-.turn-text {
-  font-size: 17px;
-}
-
 .spacer {
   flex: 1;
 }
@@ -1428,10 +1424,6 @@ input:focus {
   .popup-row {
     flex-direction: column;
     align-items: center;
-  }
-  .turn-text {
-    flex: 1 1 45%;
-    order: 10;
   }
   .event-chip {
     order: 11;
@@ -2770,4 +2762,15 @@ input:focus {
 .compact .oval .middle[data-fit="3"] .banner-body {
   font-size: 12px;
   line-height: 1.1;
+}
+@media (max-width: 389px) {
+  /* All the buttons on one row. */
+  .compact .top-bar {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  .compact .top-bar .btn,
+  .compact .top-bar .code-chip {
+    padding-inline: 7px;
+  }
 }

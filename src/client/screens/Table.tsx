@@ -641,26 +641,6 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   // Rendering
   // ===========================================================================
 
-  const turnText = (() => {
-    const who = (seat: number) => (seat === mySeat ? "You" : name(seat));
-    switch (view.phase) {
-      case Phase.GAME_OVER:
-        return <b>Game over</b>;
-      case Phase.CHOOSE_CHARACTER:
-        return view.offers.length ? <b className="hl">Choose your character</b> : <><b>{view.choosing.length}</b> still choosing</>;
-      case Phase.DRAW:
-        return view.current_seat === mySeat ? <b className="hl">You draw</b> : <><b>{who(view.current_seat)}</b> is drawing</>;
-      case Phase.FLIP:
-        if (view.flip?.kind === CHOICE) return view.actor_seat === mySeat ? <b className="hl">You choose</b> : <><b>{who(view.actor_seat)}</b> is choosing</>;
-        return view.actor_seat === mySeat ? <b className="hl">You draw!</b> : <><b>{who(view.actor_seat)}</b> draws!</>;
-      case Phase.RESPOND:
-        return view.actor_seat === mySeat ? <b className="hl">You must answer</b> : <><b>{who(view.actor_seat)}</b> must answer</>;
-      case Phase.DISCARD:
-        return view.current_seat === mySeat ? <b className="hl">You discard</b> : <><b>{who(view.current_seat)}</b> is discarding</>;
-    }
-    return view.current_seat === mySeat ? <b className="hl">Your turn</b> : <><b>{who(view.current_seat)}</b> is playing</>;
-  })();
-
   const toggleFullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else document.documentElement.requestFullscreen?.().catch(() => {});
@@ -695,7 +675,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   // everyone about; should it take too much, the table can be scrolled.
   const plate = view.gold_rush || view.legends_on || view.armed ? 116 : 98; // with cards in play
   const ovalMin = Math.max((perSide * plate + 70) / (perSide === 2 ? 0.86 : 1), (oneOnTop ? plate + 12 : 16) + 190);
-  const oval = phone && size.w >= 350 && size.h - 310 - extras >= ovalMin;
+  const oval = phone && size.w >= 350 && size.h - 280 - extras >= ovalMin;
   wasOval.current = oval;
   /** The next player at the bottom left, up that side, over the top and down the right side. */
   const ovalPlace = (i: number): React.CSSProperties => {
@@ -851,12 +831,11 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
       <header className="top-bar">
         <span className="brand">DELTA BANG</span>
         <span className="turn-no">{view.phase === Phase.CHOOSE_CHARACTER ? "Before the deal" : `Turn ${view.turn}`}</span>
-        <span className="turn-text">{turnText}</span>
         {view.events.map((e) => (
           <button key={e.id} className="event-chip" onClick={() => setPop({ kind: "event", id: e.id })}>{Ev.nameOf(e.id)}</button>
         ))}
         <span className="spacer" />
-        {online && tableCode ? <span className="code-chip" title="Table code">Table {tableCode}</span> : null}
+        {online && tableCode ? <span className="code-chip" title="Table code">{size.w < 640 ? "" : "Table "}{tableCode}</span> : null}
         {compact ? <button className="btn ghost small" onClick={() => setPop({ kind: "log" })}>Log</button> : null}
         <button className="btn ghost small" onClick={() => setPop({ kind: "rules" })}>Rules</button>
         <button className="btn ghost small" onClick={() => setHideRole((h) => !h)} title="Hide your role from people looking at your screen">{hideRole ? (size.w < 640 ? "Role" : "Show role") : size.w < 640 ? "Hide" : "Hide role"}</button>
