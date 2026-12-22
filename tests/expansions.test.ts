@@ -878,6 +878,20 @@ describe("the last pieces of Legends and Gold Rush", () => {
   });
 });
 
+test("the Lounge Car never draws itself, and does nothing with no other Railcar left", () => {
+  const s = rig([], [C.SET_BASE, C.SET_TRAIN]);
+  const all = [...s.railDeck.splice(0), ...s.trainCars.splice(0)];
+  const lounge = all.find((c) => c.kind === C.RC_LOUNGE)!;
+  const other = all.find((c) => c.kind === C.RC_MAIL)!;
+  s.players[1].equipment.push(...all.filter((c) => c !== lounge && c !== other));
+  s.players[0].equipment.push(lounge);
+  s.trainPos = 0;
+  const lounges = () => s.getModes(0).filter((m) => m.id === C.RC_LOUNGE).length;
+  expect(lounges()).toBe(0);
+  s.railDeck.push(other);
+  expect(lounges()).toBe(1);
+});
+
 describe("The Great Train Robbery", () => {
   const TRAIN = [C.SET_BASE, C.SET_TRAIN];
   /** The train at the third Station, with these Railcars: the first at the second Station, the next at the first. */

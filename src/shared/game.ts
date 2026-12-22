@@ -5334,7 +5334,7 @@ export class GameState {
           if (!this.extraActive) add(card.kind, `${name}: discard your hand, play again`);
           break;
         case C.RC_LOUNGE:
-          add(card.kind, `${name}: 2 Railcars, 1 for someone else`);
+          if (this.railDeck.length > 0) add(card.kind, `${name}: 2 Railcars, 1 for someone else`);
           break;
         case C.RC_MAIL:
           add(card.kind, `${name}: draw 3, give 1`);
@@ -5436,7 +5436,9 @@ export class GameState {
         return this.endTurn(seat);
       case C.RC_LOUNGE: {
         const cars: Card[] = [];
-        while (cars.length < 2 && this.railDeck.length > 0) cars.push(this.railDeck.pop()!);
+        // Not itself: it has just gone back under the deck.
+        const others = this.railDeck.filter((c) => c.kind !== C.RC_LOUNGE);
+        while (cars.length < 2 && others.length > 0) cars.push(this.takeCard(this.railDeck, others.pop()!.id)!);
         // A Sheriff can't keep the Ghost Car.
         const mine = cars.filter((c) => !(c.kind === C.RC_GHOST_CAR && p.role === R.WARDEN));
         const keep = mine.length > 0 ? this.chooseCard(p, "Lounge Car", "Which Railcar do you keep? The other goes to another player.", mine, bestIndex(mine)) : null;

@@ -130,7 +130,7 @@ function choosePlay(state: GameState, seat: number): Action {
     const ghost = mode.choice ? ghostToRemove(state, seat, mode.targets) : null;
     if (ghost) return { ...mode.action, ...ghost };
     const target = pickEnemy(state, seat, mode.targets);
-    if (target !== -1) return { ...mode.action, target, target_card: mode.choice ? pickCardToTake(state, target) : RANDOM_HAND_CARD };
+    if (target !== -1) return { ...mode.action, target, target_card: mode.choice ? pickCardToTake(state, target, mode.in_play) : RANDOM_HAND_CARD };
   }
   const extra = chooseExtra(state, seat);
   if (extra) return extra;
@@ -162,7 +162,7 @@ function choosePlay(state: GameState, seat: number): Action {
       const target = pickEnemy(state, seat, fair);
       if (target === -1) continue;
       const pair = kind === C.AIM ? { extra_card_id: me.hand.find((c) => c.kind === C.SHOT)!.id } : {};
-      return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW), ...pair };
+      return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW || kind === C.SWITCH), ...pair };
     }
   }
   return forcedPlay(state, seat) ?? chooseFeat(state, seat) ?? { type: "end_turn" };
@@ -185,7 +185,7 @@ function forcedPlay(state: GameState, seat: number): Action | null {
   if (targets.length === 0) return { type: "play", card_id: card.id, ...pair };
   const enemy = pickEnemy(state, seat, targets);
   const target = enemy !== -1 ? enemy : targets.find((t) => t !== state.wardenSeat()) ?? targets[0];
-  return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW), ...pair };
+  return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW || kind === C.SWITCH), ...pair };
 }
 
 function sameSide(a: PlayerState, b: PlayerState): boolean {
