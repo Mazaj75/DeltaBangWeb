@@ -43,32 +43,38 @@ export const cleanText = (text: string) => text.replaceAll(" (bot)", "");
 export const cardName = C.displayName;
 export const characterName = Ch.displayName;
 
-/** Short card wording, as in the official rules' card summaries, for the cards whose stored
- *  text is a long rulebook passage. Everything else is already card-length. */
+/** Short card wording for the pop-ups. Mustang and Mirino are the lines printed on the cards;
+ *  the rest is cut from the official rulebook text in data_cards.ts (BANG! itself has only
+ *  symbols on the card, so it uses the wording of those symbols). */
 const SHORT_TEXT: Record<string, string> = {
-  [C.SHOT]: "Shoot a player within your range. Only one BANG! per turn.",
-  [C.DODGE]: "Cancel a BANG! aimed at you.",
-  [C.TONIC]: "Regain 1 life point. No effect when only 2 players are left.",
-  [C.SALOON]: "All players regain 1 life point.",
-  [C.STAGECOACH]: "Draw 2 cards.",
-  [C.WAGON]: "Draw 3 cards.",
-  [C.HEIST]: "Take a card from a player at distance 1 (from their hand or in play).",
-  [C.SABOTAGE]: "Make any player discard a card (from their hand or in play).",
-  [C.STANDOFF]: "Challenge any player: you take turns discarding a BANG!. The first who doesn't loses 1 life point.",
-  [C.STAMPEDE]: "Every other player discards a BANG! or loses 1 life point.",
-  [C.VOLLEY]: "A BANG! to every other player.",
-  [C.EMPORIO]: "Reveal a card for each player still in play. Starting with you, each takes one.",
-  [C.MUSTANG]: "Others see you at distance +1.",
-  [C.SCOPE]: "You see others at distance -1.",
-  [C.BARREL]: "When you are shot, \"draw!\": on a Heart, you are missed.",
-  [C.DYNAMITE]: "At the start of your turn, \"draw!\": on 2–9 of Spades it explodes (3 life points). Otherwise pass it to your left.",
-  [C.JAIL]: "Put any player but the Sheriff in jail. At the start of their turn they \"draw!\": on a Heart they escape, otherwise they skip the turn.",
-  [C.REPEATER]: "You may play any number of BANG! cards.",
+  [C.SHOT]: "A BANG! to any one player at a reachable distance.",
+  [C.DODGE]: "If you are hit by a BANG! you may immediately play a Mancato! to cancel the shot.",
+  [C.TONIC]: "This card lets you regain one life point. Birra has no effect if there are only 2 players left in the game.",
+  [C.SALOON]: "All players in play regain one life point.",
+  [C.STAGECOACH]: "Draw two cards from the top of the deck.",
+  [C.WAGON]: "Draw three cards from the top of the deck.",
+  [C.HEIST]: "Draw a card from a player at distance 1.",
+  [C.SABOTAGE]: "Force any one player to discard a card, regardless of the distance.",
+  [C.STANDOFF]: "Challenge any other player, regardless of the distance. The first player failing to discard a BANG! card loses one life point.",
+  [C.STAMPEDE]: "Each player, excluding the one who played this card, may discard a BANG! card, or lose one life point.",
+  [C.VOLLEY]: "Shoots a BANG! to all the other players, regardless of the distance.",
+  [C.EMPORIO]: "Turn as many cards from the deck face up as the players still playing. Starting with you, each player chooses one of those cards.",
+  [C.MUSTANG]: "Others view you at distance +1.",
+  [C.SCOPE]: "You view others at distance -1.",
+  [C.BARREL]: "\"Draw!\" when you are the target of a BANG!: if you draw a Heart card, the shot misses you.",
+  [C.DYNAMITE]: "When you start your next turn, \"draw!\": on Spades between 2 and 9, lose 3 life points. Otherwise, pass the Dynamite to the player on your left.",
+  [C.JAIL]: "\"Draw!\" before the beginning of your turn: if you draw a Heart card, you escape from jail. Otherwise discard the Jail and skip your turn. Jail cannot be played on the Sheriff.",
+  [C.REPEATER]: "You may play any number of BANG! cards during your turn.",
 };
 
-/** The card's rules, as shown in pop-ups and the rules. */
+/** The short text for a card's pop-up. */
+export function shortText(kind: string): string {
+  return SHORT_TEXT[kind] ?? effectText(kind);
+}
+
+/** The full rulebook text, as shown in the Rules screen. */
 export function effectText(kind: string): string {
-  let text = SHORT_TEXT[kind] ?? C.rulesText(kind);
+  let text = C.rulesText(kind);
   if (C.isWeapon(kind)) {
     text = text.replace(`Weapon, range ${C.weaponRange(kind)}.`, "").trim();
     if (text === "") text = "Lets you shoot farther.";

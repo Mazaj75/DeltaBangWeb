@@ -17,7 +17,7 @@ import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { Seat, type Callout } from "../components/Seat";
 import * as Sound from "../sound";
-import { CARD_NAMES, cardName, characterName, cleanText, effectText, isBotName, logKind, playerName, ROLE_COLORS, typeBadge } from "../ui";
+import { CARD_NAMES, cardName, characterName, cleanText, isBotName, logKind, playerName, ROLE_COLORS, shortText, typeBadge } from "../ui";
 
 type Mood = "you" | "danger" | "neutral" | "win" | "lose";
 interface Status {
@@ -726,7 +726,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
                   onClick={() => onCardPressed(card)}
                   className="in-hand"
                   style={{ marginLeft: i === 0 ? 0 : overlap }}
-                  title={`${cardName(card.kind)}: ${effectText(card.kind)}`}
+                  title={`${cardName(card.kind)}: ${shortText(card.kind)}`}
                 />
               );
             })}
@@ -821,7 +821,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
 /** Pop-up for a card: the card big, what kind it is and what it does. */
 function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; view: View; onClose: () => void }) {
   const badge = typeBadge(card.kind);
-  let text = effectText(card.kind);
+  let text = shortText(card.kind);
   if (C.isWeapon(card.kind)) {
     const reach = C.weaponRange(card.kind);
     text = `Range ${reach}: its owner can shoot players up to ${reach} seat${reach === 1 ? "" : "s"} away. A new weapon replaces the old one.` + (text !== "Lets you shoot farther." ? `\n${text}` : "");
