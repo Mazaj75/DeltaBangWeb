@@ -10,29 +10,16 @@
 import * as C from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import * as R from "../../shared/roles";
-import { CardFace, CharacterCard, RoleCard } from "./Cards";
+import * as Ev from "../../shared/events";
+import { CardFace, CharacterCard, EventCard, RoleCard } from "./Cards";
 import { shortText, typeBadge } from "../ui";
 
-const SETS: { id: string; label: string }[] = [
-  { id: C.SET_BASE, label: "Base game" },
-  { id: C.SET_DODGE_CITY, label: "Dodge City" },
-  { id: C.SET_GOLD_RUSH, label: "Gold Rush" },
-];
-
-function cardSet(kind: string): string {
-  if (C.isGold(kind)) return C.SET_GOLD_RUSH;
-  if (C.buildDeck([C.SET_BASE]).some((c) => c.kind === kind)) return C.SET_BASE;
-  return C.SET_DODGE_CITY;
-}
-
-function characterSet(id: string): string {
-  if (Ch.BASE_IDS.includes(id)) return C.SET_BASE;
-  if (Ch.GOLD_RUSH_IDS.includes(id)) return C.SET_GOLD_RUSH;
-  return C.SET_DODGE_CITY;
-}
+const labelled = (ids: string[]) => ids.map((id) => ({ id, label: C.SET_NAMES[id] }));
+const CARD_SETS = labelled([C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH, C.SET_VALLEY, C.SET_ARMED]);
+const CHARACTER_SETS = labelled([C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH, C.SET_WILD_WEST, C.SET_VALLEY, C.SET_ARMED]);
+const EVENT_SETS = labelled([C.SET_HIGH_NOON, C.SET_FISTFUL, C.SET_WILD_WEST]);
 
 export function Rules() {
-  const characters = Ch.ids().filter((id) => Ch.BASE_IDS.includes(id) || Ch.GOLD_RUSH_IDS.includes(id) || Ch.DODGE_CITY_PLAYABLE.includes(id));
   return (
     <div className="rules">
       <Section title="How to win" intro="Everyone gets a secret role. Only the Sheriff's is shown to all.">
@@ -85,13 +72,13 @@ export function Rules() {
         </div>
       </Section>
 
-      <Section title="Cards" intro="Brown cards are played once. Blue cards stay in front of you. Weapons replace your last one. Green cards can be used from your next turn.">
-        {SETS.map((set) => (
+      <Section title="Cards" intro="Brown cards are played once. Blue cards stay in front of you. Weapons replace your last one. Green cards can be used from your next turn. Orange cards are blue cards that run on Loads.">
+        {CARD_SETS.map((set) => (
           <div key={set.id}>
             <h4 className="rules-set">{set.label}</h4>
             <div className="rules-cards">
               {Object.keys(C.CARDS)
-                .filter((kind) => cardSet(kind) === set.id)
+                .filter((kind) => C.setOf(kind) === set.id)
                 .map((kind) => {
                   const badge = typeBadge(kind);
                   return (
@@ -113,6 +100,33 @@ export function Rules() {
         ))}
       </Section>
 
+      <Section title="Events" intro="High Noon and A Fistful of Cards: a new event starts each time the turn comes back to the Sheriff, from the second round on, and lasts until the next one. Wild West Show: a new event starts each time a Diligenza or Wells Fargo is played.">
+        {EVENT_SETS.map((set) => (
+          <div key={set.id}>
+            <h4 className="rules-set">{set.label}</h4>
+            <div className="rules-cards">
+              {Ev.eventsOf(set.id).map((id) => (
+                <div className="rules-card" key={id}>
+                  <EventCard id={id} width={62} />
+                  <div>
+                    <div className="rules-card-head"><strong>{Ev.nameOf(id)}</strong></div>
+                    <p>{Ev.textOf(id)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </Section>
+
+      <Section title="Loads (Armed & Dangerous)" intro="">
+        <ul className="rules-notes">
+          <li><b>Orange cards</b> come into play with 3 Loads. Using one costs the Loads shown on it; when the last one is gone, the card is discarded.</li>
+          <li><b>Getting more</b> Each blue card you play gives 1 Load for one of your orange cards or your character, and so does each card you must discard at the end of your turn. No more than 4 on each.</li>
+          <li><b>Upgrades</b> Some brown cards do more if you pay Loads when you play them. You are asked; the Loads come from your character first.</li>
+        </ul>
+      </Section>
+
       <Section title="Good to know" intro="">
         <ul className="rules-notes">
           <li><b>Out of health?</b> A Birra in your hand is drunk automatically to save you (not when only 2 players are left).</li>
@@ -124,11 +138,10 @@ export function Rules() {
       </Section>
 
       <Section title="Characters" intro="Each player picks one of two. It sets your health and gives one ability that is always on.">
-        {SETS.map((set) => (
+        {CHARACTER_SETS.map((set) => (
           <div key={set.id}>
             <h4 className="rules-set">{set.label}</h4>
-            {characters
-              .filter((id) => characterSet(id) === set.id)
+            {Ch.SET_CHARACTERS[set.id]
               .map((id) => (
                 <div className="rules-character" key={id}>
                   <CharacterCard character={id} width={64} />

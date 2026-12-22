@@ -1,7 +1,7 @@
 // Refreshes public/game/ (the art, sounds and title font) from the Godot project,
 // when a copy of it sits next to this repo as ../game (e.g. a delta-bang checkout).
 // The repo already includes public/game/, so the build works without it.
-import { cpSync, mkdirSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +24,15 @@ function copyDir(from, to) {
 for (const dir of ["cards", "characters", "portraits", "roles", "icons", "brand"]) copyDir(join(game, "art", dir), join(out, dir));
 copyDir(join(game, "art/bang-cards/misc"), join(out, "misc"));
 copyDir(join(game, "audio"), join(out, "audio"));
+// The expansions that only the web version has: their art keeps its Italian file names in the project.
+const expansions = JSON.parse(readFileSync(join(here, "expansion-art.json"), "utf8"));
+mkdirSync(join(out, "events"), { recursive: true });
+for (const [folder, files] of Object.entries(expansions)) {
+  for (const [name, source] of Object.entries(files)) cpSync(join(game, "art/bang-cards", `${source}.webp`), join(out, folder, `${name}.webp`));
+}
+for (const [set, name] of [["high_noon", "highnoon"], ["fistful", "fistfulofcards"], ["wild_west", "wildwestshow"]]) {
+  cpSync(join(game, "art/bang-cards/backface", `${name}.webp`), join(out, "events", `back_${set}.webp`));
+}
 for (const file of ["card_back.webp", "character_back.webp", "role_back.webp", "bullet.webp"]) cpSync(join(game, "art", file), join(out, file));
 cpSync(join(game, "fonts/alfaslabone.woff2"), join(out, "alfaslabone.woff2"));
 cpSync(join(game, "fonts/ALFA-SLAB-ONE-OFL.txt"), join(out, "ALFA-SLAB-ONE-OFL.txt"));

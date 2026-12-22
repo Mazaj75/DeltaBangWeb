@@ -3,6 +3,7 @@
 import * as C from "../shared/cards";
 import * as Ch from "../shared/characters";
 import * as R from "../shared/roles";
+import * as Ev from "../shared/events";
 
 const ART = `${import.meta.env.BASE_URL}game`;
 
@@ -10,7 +11,11 @@ export const cardArt = (kind: string) => `${ART}/cards/${kind}.webp`;
 /** Legend characters use the art of the character they are a legend of. */
 const baseCharacter = (id: string) => id.replace(/^legend_/, "");
 export const characterArt = (id: string) => `${ART}/characters/${baseCharacter(id)}.webp`;
-export const faceArt = (id: string) => `${ART}/portraits/${baseCharacter(id)}_face.webp`;
+/** The newer expansions have no separate portraits: the picture on the character card is shown instead. */
+export const hasPortrait = (id: string) => [Ch.BASE_IDS, Ch.DODGE_CITY_PLAYABLE, Ch.GOLD_RUSH_IDS].some((set) => set.includes(baseCharacter(id)));
+export const faceArt = (id: string) => (hasPortrait(id) ? `${ART}/portraits/${baseCharacter(id)}_face.webp` : characterArt(id));
+export const eventArt = (id: string) => `${ART}/events/${id}.webp`;
+export const eventBack = (set: string) => `${ART}/events/back_${set}.webp`;
 export const roleArt = (role: string) => `${ART}/roles/${role}.webp`;
 export const cardBack = `${ART}/card_back.webp`;
 export const characterBack = `${ART}/character_back.webp`;
@@ -83,6 +88,7 @@ const SHORT_TEXT: Record<string, string> = {
   [C.SPRINGFIELD]: "Discard another card too: a BANG! to any one player within your range.",
   [C.RAG_TIME]: "Discard another card too: draw a card from any one player.",
   [C.BRAWL]: "Discard another card too: all other players discard a card you choose.",
+  [C.GR_RHUM]: "\"Draw!\" 4 cards: regain 1 life point for each different suit.",
   [C.GR_BOTTLE]: "May be played as Panico!, Birra or BANG!. Does not count as your one BANG! card per turn.",
 };
 
@@ -102,6 +108,7 @@ export function effectText(kind: string): string {
 }
 
 export function typeBadge(kind: string): { text: string; color: string } {
+  if (C.DANGEROUS_KINDS.includes(kind)) return { text: `${C.isWeapon(kind) ? `WEAPON · RANGE ${C.weaponRange(kind)}` : "STAYS IN PLAY"} · 3 LOADS`, color: "#c8720f" };
   if (C.isWeapon(kind)) return { text: `WEAPON · RANGE ${C.weaponRange(kind)}`, color: "#8a6a45" };
   if (C.isEquipment(kind)) return { text: "STAYS IN PLAY", color: "#3f7f86" };
   return { text: "PLAY ONCE", color: "#6b4026" };
@@ -110,6 +117,7 @@ export function typeBadge(kind: string): { text: string; color: string } {
 /** The tag shown beside a log line: [label, colour]. The label is the card that was used;
  *  a line without one keeps a general word (and a hit is always HIT). */
 export function logKind(line: string): [string, string] {
+  if (line.startsWith("Event: ")) return ["EVENT", "#8a3a86"];
   const [word, color] = logGroup(line);
   if (["HIT", "OUT", "END", "PICK"].includes(word)) return [word, color];
   return [usedCard(line)?.toUpperCase() ?? word, color];
@@ -117,7 +125,7 @@ export function logKind(line: string): [string, string] {
 
 /** The card a log line is about, as printed in its name, or null. */
 export function usedCard(line: string): string | null {
-  if (line.startsWith("Turn ") || / flips | is the Sheriff|^A new Feat/.test(line)) return null;
+  if (line.startsWith("Turn ") || Object.values(Ev.EVENTS).some((e) => line.includes(`(${e.name})`)) || / flips | is the Sheriff|^A new Feat/.test(line)) return null;
   // An answer or a Bang!: the line names the card only when it is not the usual one.
   const named = line.match(/ \(([^()]+)\)\.?$/)?.[1];
   const special = named && CARD_NAMES.includes(named) ? named : null;

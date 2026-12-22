@@ -4,8 +4,9 @@ import { useRef, type CSSProperties, type MouseEvent, type PointerEvent, type Re
 import type { Card } from "../../shared/cards";
 import * as R from "../../shared/roles";
 import * as Ch from "../../shared/characters";
-import { CARD_TEXTS, CHARACTER_TEXTS, type PrintedText } from "../card_text";
-import { cardArt, cardBack, cardName, characterArt, characterBack, rankArt, roleArt, roleBack, ROLE_COLORS, suitArt } from "../ui";
+import { CARD_TEXTS, CARD_TEXTS_ABOVE, CHARACTER_TEXTS, EVENT_TEXTS, type PrintedText } from "../card_text";
+import * as Ev from "../../shared/events";
+import { cardArt, cardBack, cardName, characterArt, characterBack, eventArt, rankArt, roleArt, roleBack, ROLE_COLORS, suitArt } from "../ui";
 
 interface CardFaceProps {
   card: Card;
@@ -91,12 +92,29 @@ export function CardFace({ card, width = 92, playable, selected, dim, onClick, o
     >
       <img src={cardArt(card.kind)} alt={cardName(card.kind)} draggable={false} />
       <Printed text={CARD_TEXTS[card.kind]} width={width} />
+      <Printed text={CARD_TEXTS_ABOVE[card.kind]} width={width} />
+      {card.load !== undefined ? <LoadCount load={card.load} /> : null}
       {card.rank && card.suit ? (
         <div className="card-index">
           <img src={rankArt(card.rank)} alt="" draggable={false} />
           <img src={suitArt(card.suit)} alt="" draggable={false} />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** Armed & Dangerous: the Load tokens on a card. */
+export function LoadCount({ load }: { load: number }) {
+  return <span className="load-count" title={`${load} Load${load === 1 ? "" : "s"}`}>{load}</span>;
+}
+
+/** An event card of High Noon, A Fistful of Cards or Wild West Show. */
+export function EventCard({ id, width = 58, onClick }: { id: string; width?: number; onClick?: () => void }) {
+  return (
+    <div className={`card event-card ${onClick ? "clickable" : ""}`} style={{ width }} onClick={onClick} role={onClick ? "button" : undefined} title={`${Ev.nameOf(id)}: ${Ev.textOf(id)}`} aria-label={`Event: ${Ev.nameOf(id)}`}>
+      <img src={eventArt(id)} alt={Ev.nameOf(id)} draggable={false} />
+      <Printed text={EVENT_TEXTS[id]} width={width} />
     </div>
   );
 }

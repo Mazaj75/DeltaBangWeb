@@ -20,6 +20,8 @@ import type { Card } from "./cards";
 import * as Ch from "./characters";
 import * as R from "./roles";
 import * as F from "./feats";
+import * as Ev from "./events";
+import { bestIndex, keepValue, pickEnemy, worstIndex } from "./sense";
 import { Rng } from "./rng";
 
 export const Phase = {
@@ -97,6 +99,18 @@ export class PlayerState {
   roseUsed = false;
   /** Vulture Sam came back from being a Legend: he can't become one again. */
   vultureBack = false;
+  /** Out of life points but playing: "town" for this turn (Ghost Town), "card" while a Ghost lies in front of them. */
+  ghost: "" | "town" | "card" = "";
+  /** Everyone has seen this player's role. */
+  revealed = false;
+  /** Lady Rose of Texas: loses their next turn. */
+  skipTurn = false;
+  /** Greygory Deck's two characters. */
+  deckChars: string[] = [];
+  /** Abilities and cards that work once a turn, already used. */
+  used: Record<string, boolean> = {};
+  /** Armed & Dangerous: Load tokens on the character. */
+  load = 0;
 
   hasEquipment(kind: string): boolean {
     return this.equipment.some((c) => c.kind === kind);
@@ -127,6 +141,12 @@ export interface PublicPlayer {
   distance: number;
   fame: number;
   legend: boolean;
+  load: number;
+  ghost: boolean;
+  /** Greygory Deck's two characters. */
+  deck_chars: string[];
+  /** The whole hand, while Sacagaway is in play. */
+  shown_hand: Card[] | null;
 }
 
 /** One "draw!": the cards flipped, the one that counts and whether it helped. */
@@ -143,6 +163,10 @@ export interface FlipShown {
   seat: number;
   kind: string;
   cards: Card[];
+  /** kind CHOICE: the question. Only the player who answers sees the options. */
+  ask?: Choice;
+  /** kind CHOICE: the option a bot would take. */
+  suggested?: number;
 }
 
 /** Something the player can do beyond playing a hand card as itself: using a green card in play,
@@ -157,6 +181,8 @@ export interface Mode {
   targets: number[];
   /** Whether you also pick one of the target's cards. */
   choice: boolean;
+  /** With `choice`: only the cards in front of the target count, not their hand. */
+  in_play?: boolean;
   action: Action;
 }
 
@@ -199,6 +225,14 @@ export interface View {
   draws: DrawShown[];
   /** In Phase.FLIP: the cards to choose from. Everyone sees them. */
   flip: FlipShown | null;
+  /** The seats in the order they sit (Lady Rose of Texas can change it). */
+  order: number[];
+  /** The event cards in play now, and how many are left in their piles. */
+  events: { id: string; left: number }[];
+  /** High Noon, Fistful or Wild West Show cards still to come, before any is out. */
+  events_on: boolean;
+  /** Armed & Dangerous is in the game. */
+  armed: boolean;
 }
 
 function num(a: Action, key: string, fallback: number): number {
@@ -232,12 +266,35 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-/** Brown cards aimed at one player: Legend Jourdonnais can ignore them. */
-const AIMED_BROWN = [C.STANDOFF, C.HEIST, C.SABOTAGE, C.RAG_TIME, C.PUNCH, C.SPRINGFIELD];
+/** Brown cards aimed at one player: some characters and the Escape can avoid them. */
+const AIMED_BROWN = [
+  C.STANDOFF, C.HEIST, C.SABOTAGE, C.RAG_TIME, C.PUNCH, C.SPRINGFIELD, C.TOMAHAWK, C.FANNING, C.ARROW, C.FLINTLOCK, C.QUICK_SHOT, C.SQUAW,
+];
 
 /** A "draw!" for something other than a card in play. */
 export const DRAW_DON_BELL = "don_bell";
 export const DRAW_JOURDONNAIS = "legend_jourdonnais";
+export const DRAW_VENDETTA = "vendetta";
+export const DRAW_HELENA = "helena";
+export const DRAW_COLORADO = "colorado_bill";
+export const DRAW_JULIE = "julie_cutter";
+export const DRAW_TEREN = "teren_kill";
+/** Not a "draw!" but a question put to a player in the middle of an action (see choose). */
+export const CHOICE = "choice";
+/** Armed & Dangerous: Load tokens in the game, and how many fit on one card or character. */
+export const LOADS = 32;
+export const MAX_LOAD = 4;
+
+/** What a "draw!" is for: a card, an event or a character's ability. */
+export function drawFor(kind: string): string {
+  if (kind === DRAW_DON_BELL) return "an extra turn";
+  if (kind === DRAW_JOURDONNAIS) return "Jourdonnais";
+  if (kind === DRAW_VENDETTA) return "the Vendetta";
+  if (kind === DRAW_HELENA) return "Helena Zontero";
+  if ([DRAW_COLORADO, DRAW_JULIE, DRAW_TEREN].includes(kind)) return Ch.displayName(kind);
+  return `the ${C.displayName(kind)}`;
+}
+
 /** Not a "draw!": in Legends a Heart from the hand also gets you out of Jail. */
 export const JAIL_HEART = "jail_heart";
 /** Playing a BANG! card at Legend Paul Regret: first discard another card. */
@@ -246,7 +303,7 @@ export const REASON_TOLL = "toll";
 /** Cards aimed at one player that count as an attack on them. */
 const HOSTILE_KINDS = [
   C.SHOT, C.STANDOFF, C.HEIST, C.SABOTAGE, C.JAIL, C.PUNCH, C.PEPPERBOX, C.SPRINGFIELD,
-  C.RAG_TIME, C.CAN_CAN,
+  C.RAG_TIME, C.CAN_CAN, C.TOMAHAWK, C.FANNING, C.AIM, C.ARROW, C.FLINTLOCK, C.QUICK_SHOT, C.SQUAW, C.RATTLESNAKE, C.BOMB, C.BOUNTY,
 ];
 
 /** Which cards Sid Ketchum gives up first when he discards two to survive (lowest first). */
@@ -264,6 +321,18 @@ function deepCopy<T>(x: T): T {
 }
 
 /** Thrown inside an action when a person has to choose between flipped cards. */
+export interface Choice {
+  title: string;
+  body: string;
+  options: ChoiceOption[];
+}
+
+export interface ChoiceOption {
+  label: string;
+  card?: Card;
+  seat?: number;
+}
+
 class FlipChoice {
   constructor(readonly flip: FlipShown) {}
 }
@@ -289,10 +358,14 @@ export class GameState {
   draws: DrawShown[] = [];
   /** Seats played by people: they choose between flipped cards themselves (see applyAction). */
   humanSeats: number[] = [];
+  /** Inside applyAction: a person can be asked something. */
+  private live = false;
   flipWaiting: FlipShown | null = null;
   private flipPaused: { before: Record<string, unknown>; seat: number; action: Action; logTotal: number } | null = null;
   private flipAnswers: { id: number; news: string[] }[] = [];
   private flipNext = 0;
+  /** The seats in the order they sit, clockwise. Lady Rose of Texas can change it. */
+  order: number[] = [];
   /** Seats still to answer a Gatling, Indiani!, General Store or Brawl after the current one. */
   pendingQueue: number[] = [];
   logLines: string[] = [];
@@ -320,6 +393,19 @@ export class GameState {
   /** Who has attacked whom: hostility[from][to] counts targeted attacks (a BANG!, a Duello!,
    *  a Panico!, a Jail...). Everyone at the table sees these, so the bots may use them. */
   hostility: number[][] = [];
+  /** Event cards still to come ("main": High Noon and Fistful; "west": Wild West Show); the next is last. */
+  eventPile: Record<string, string[]> = { main: [], west: [] };
+  /** The event in effect from each pile. */
+  eventNow: Record<string, string> = { main: "", west: "" };
+  /** A new round starts when the turn reaches this seat: the Sheriff's. */
+  roundSeat = 0;
+  /** The first player eliminated (Dead Man). */
+  firstOut = -1;
+  /** A Big Fifty is firing at this seat: their ability and cards in play do nothing. */
+  suppressed = -1;
+  /** Flipped cards John Pain takes once the action is over. */
+  private painIds: number[] = [];
+  armed = false;
 
   // ===========================================================================
   // Setup
@@ -356,6 +442,7 @@ export class GameState {
       this.players.push(p);
     }
 
+    this.order = this.players.map((p) => p.seat);
     this.deck = C.buildDeck(this.sets);
     this.rng.shuffle(this.deck);
     this.goldRush = this.sets.includes(C.SET_GOLD_RUSH);
@@ -389,6 +476,15 @@ export class GameState {
     this.pending = {};
     this.pendingQueue = [];
     this.joshCard = null;
+    this.armed = this.sets.includes(C.SET_ARMED);
+    this.firstOut = -1;
+    this.suppressed = -1;
+    this.painIds = [];
+    this.eventNow = { main: "", west: "" };
+    this.eventPile = {
+      main: this.eventStack([C.SET_HIGH_NOON, C.SET_FISTFUL]),
+      west: this.eventStack([C.SET_WILD_WEST]),
+    };
     this.turnNumber = 0;
     this.currentSeat = this.firstSeat();
     this.phase = Phase.CHOOSE_CHARACTER;
@@ -418,7 +514,7 @@ export class GameState {
     if (this.phase !== Phase.CHOOSE_CHARACTER) return "Everyone has already chosen.";
     if (!this.isValidSeat(seat)) return "There is no such seat.";
     const p = this.players[seat];
-    if (this.abilityOf(p) !== "") return "You have already chosen your character.";
+    if (p.character !== "") return "You have already chosen your character.";
     if (!p.offers.includes(character)) return "That character is not one of your two choices.";
 
     p.character = character;
@@ -426,7 +522,7 @@ export class GameState {
     p.hp = p.maxHp;
     this.addLog(`${p.name} has chosen.`);
 
-    for (const other of this.players) if (this.abilityOf(other) === "") return "";
+    for (const other of this.players) if (other.character === "") return "";
     this.beginGame();
     return "";
   }
@@ -435,11 +531,23 @@ export class GameState {
   pickDefaults(): void {
     for (const p of this.players) {
       if (this.phase !== Phase.CHOOSE_CHARACTER) return;
-      if (this.abilityOf(p) === "") this.pickCharacter(p.seat, p.offers[0]);
+      if (p.character === "") this.pickCharacter(p.seat, p.offers[0]);
     }
   }
 
+  /** The events of these sets, shuffled, with one of their last cards at the bottom. */
+  private eventStack(sets: string[]): string[] {
+    const all = sets.filter((set) => this.sets.includes(set)).flatMap((set) => Ev.eventsOf(set));
+    if (all.length === 0) return [];
+    const finals = all.filter((id) => Ev.FINALS.includes(id));
+    const rest = all.filter((id) => !Ev.FINALS.includes(id));
+    this.rng.shuffle(finals);
+    this.rng.shuffle(rest);
+    return [finals[0], ...rest];
+  }
+
   private beginGame(): void {
+    this.roundSeat = this.firstSeat();
     if (this.legendsOn) {
       for (const p of this.players) p.fame = 5;
     }
@@ -447,7 +555,8 @@ export class GameState {
     for (const p of this.players) {
       // Legends: 4 cards whatever the health, and 5 for the sixth player on.
       const place = (p.seat - first + this.players.length) % this.players.length;
-      this.draw(p, this.legendsOn ? (place >= 5 ? 5 : 4) : p.hp);
+      this.draw(p, this.legendsOn ? (place >= 5 ? 5 : 4) : p.character === Ch.BIG_SPENCER ? 5 : p.hp);
+      if (p.character === Ch.RED_RINGO) this.addLoad(p, null, 4);
     }
     this.currentSeat = first;
     if (this.threePlayer) this.addLog(`${this.players[this.currentSeat].name} begins. Good luck, everyone.`);
@@ -490,8 +599,15 @@ export class GameState {
     return -1;
   }
 
+  /** Living players, in the order they sit. */
   aliveSeats(): number[] {
-    return this.players.filter((p) => p.alive).map((p) => p.seat);
+    return this.order.filter((seat) => this.players[seat].alive);
+  }
+
+  /** The seat `step` places to the left of `seat` (seats of eliminated players count too). */
+  seatAfter(seat: number, step: number): number {
+    const n = this.order.length;
+    return this.order[(((this.order.indexOf(seat) + step) % n) + n) % n];
   }
 
   aliveCount(): number {
@@ -510,16 +626,70 @@ export class GameState {
 
   /** The character whose ability `p` uses now. Vera Custer uses the one she copied. */
   abilityOf(p: PlayerState): string {
+    if (this.ev(Ev.HANGOVER) || p.seat === this.suppressed) return "none";
     if (p.character === Ch.VERA_CUSTER && p.copied !== "") return p.copied;
     if (p.character === Ch.LEGEND_WILLY_THE_KID) return Ch.WILLY_THE_KID;
     if (p.character === Ch.LEGEND_VULTURE_SAM) return Ch.VULTURE_SAM;
     return p.character;
   }
 
+  /** Whether `p` has the ability of `character` now. Greygory Deck has two at once. */
+  is(p: PlayerState, character: string): boolean {
+    const mine = this.abilityOf(p);
+    return mine === Ch.GREYGORY_DECK ? this.deckOf(p).includes(character) : mine === character;
+  }
+
+  /** Greygory Deck's characters (or those of the Greygory that Vera Custer copies). */
+  private deckOf(p: PlayerState): string[] {
+    if (p.character === Ch.GREYGORY_DECK) return p.deckChars;
+    return this.players.find((o) => o.character === Ch.GREYGORY_DECK)?.deckChars ?? [];
+  }
+
+  /** The ability that decides how `p` draws. */
+  drawAbility(p: PlayerState): string {
+    const mine = this.abilityOf(p);
+    if (mine !== Ch.GREYGORY_DECK) return mine;
+    return this.deckOf(p).find((c) => [Ch.KIT_CARLSON, Ch.JESSE_JONES, Ch.PEDRO_RAMIREZ, Ch.BLACK_JACK].includes(c)) ?? mine;
+  }
+
+  /** Whether an event is in effect. */
+  ev(id: string): boolean {
+    return this.eventNow.main === id || this.eventNow.west === id;
+  }
+
+  /** Wild West Show: the last one in play wins, whatever their role. */
+  freeForAll(): boolean {
+    return this.ev(Ev.SHOW);
+  }
+
+  /** The suit a card counts as: with the Blessing all are Hearts, with the Curse all Spades. */
+  suit(card: Card): string {
+    if (this.ev(Ev.BLESSING)) return "hearts";
+    if (this.ev(Ev.CURSE)) return "spades";
+    return str(card.suit);
+  }
+
+  /** Whether `p` has a card of this kind in front of them, and it has its effect now. */
+  works(p: PlayerState, kind: string): boolean {
+    if (!p.hasEquipment(kind)) return false;
+    return C.isGold(kind) ? !this.ev(Ev.LASSO) : this.inFrontActive(p);
+  }
+
+  /** The weapon in `p`'s hands, if it has its effect now. */
+  private armedWith(p: PlayerState): Card | null {
+    return this.ev(Ev.LASSO) || p.seat === this.suppressed ? null : p.weapon;
+  }
+
+  /** Living players, without the ghosts. */
+  standingCount(): number {
+    return this.players.filter((p) => p.alive && p.ghost === "").length;
+  }
+
   /** During Belle Star's turn, the cards in front of every other player do nothing. */
   private inFrontActive(owner: PlayerState): boolean {
+    if (this.ev(Ev.LASSO) || owner.seat === this.suppressed) return false;
     if (owner.seat === this.currentSeat) return true;
-    return this.abilityOf(this.players[this.currentSeat]) !== Ch.BELLE_STAR;
+    return !this.is(this.players[this.currentSeat], Ch.BELLE_STAR);
   }
 
   /** Distance from one living player to another. Minimum 1. */
@@ -530,30 +700,33 @@ export class GameState {
     if (a === -1 || b === -1 || a === b) return 0;
     let steps = Math.abs(a - b);
     steps = Math.min(steps, seats.length - steps);
+    if (this.turnLog.bell && fromSeat === this.currentSeat) return 1; // The Bell Tower.
+    const ambush = this.ev(Ev.AMBUSH);
+    if (ambush) steps = 1;
     const fromP = this.players[fromSeat];
     const toP = this.players[toSeat];
-    if (toP.hasEquipment(C.MUSTANG) && this.inFrontActive(toP)) steps += 1;
-    if (toP.hasEquipment(C.HIDEOUT) && this.inFrontActive(toP)) steps += 1;
-    if (this.abilityOf(toP) === Ch.PAUL_REGRET || this.abilityOf(toP) === Ch.LEGEND_PAUL_REGRET) steps += 1;
-    if (fromP.hasEquipment(C.SCOPE) && this.inFrontActive(fromP)) steps -= 1;
-    if (fromP.hasEquipment(C.BINOCULAR) && this.inFrontActive(fromP)) steps -= 1;
-    if (this.abilityOf(fromP) === Ch.LEGEND_ROSE_DOOLAN) return 1;
-    if (this.abilityOf(fromP) === Ch.ROSE_DOOLAN) steps -= 1;
+    if (this.works(toP, C.MUSTANG)) steps += 1;
+    if (this.works(toP, C.HIDEOUT)) steps += 1;
+    if (!ambush && (this.is(toP, Ch.PAUL_REGRET) || this.is(toP, Ch.LEGEND_PAUL_REGRET))) steps += 1;
+    if (this.works(fromP, C.SCOPE)) steps -= 1;
+    if (this.works(fromP, C.BINOCULAR)) steps -= 1;
+    if (this.is(fromP, Ch.LEGEND_ROSE_DOOLAN)) return 1;
+    if (!ambush && this.is(fromP, Ch.ROSE_DOOLAN)) steps -= 1;
     return Math.max(steps, 1);
   }
 
   weaponRange(seat: number): number {
     const p = this.players[seat];
-    if (!p.weapon) return C.DEFAULT_RANGE;
-    return C.weaponRange(p.weapon.kind);
+    const weapon = this.armedWith(p);
+    return weapon ? C.weaponRange(weapon.kind) : C.DEFAULT_RANGE;
   }
 
   canShootAgain(seat: number): boolean {
     const p = this.players[seat];
     return (
-      this.shotsThisTurn === 0 ||
-      this.abilityOf(p) === Ch.WILLY_THE_KID ||
-      (p.weapon !== null && p.weapon.kind === C.REPEATER)
+      this.shotsThisTurn < 1 + (this.ev(Ev.SHOOTOUT) ? 1 : 0) + Number(this.turnLog.extra_shots ?? 0) ||
+      this.is(p, Ch.WILLY_THE_KID) ||
+      this.armedWith(p)?.kind === C.REPEATER
     );
   }
 
@@ -562,6 +735,8 @@ export class GameState {
     const targets: number[] = [];
     const targeting = C.targetingOf(kind);
     if (targeting === "none") return targets;
+    // A Ghost goes on someone who is out of the game (not on a second card of the same name).
+    if (targeting === "eliminated") return this.players.filter((o) => !o.alive).map((o) => o.seat);
     for (const other of this.aliveSeats()) {
       if (other === seat && kind !== C.TEQUILA_CARD) continue;
       let ok = false;
@@ -571,6 +746,12 @@ export class GameState {
           break;
         case "adjacent":
           ok = this.distance(seat, other) <= 1;
+          break;
+        case "within_2":
+          ok = this.distance(seat, other) <= 2;
+          break;
+        case "in_play":
+          ok = this.players[other].takeableEquipment().length > 0 || this.players[other].weapon !== null;
           break;
         case "any_other":
           ok = true;
@@ -583,10 +764,11 @@ export class GameState {
       if (ok && kind === C.JAIL) {
         ok = this.players[other].role !== R.WARDEN && !this.players[other].hasEquipment(C.JAIL);
       }
+      if (ok && kind !== C.JAIL && C.PLACED_KINDS.includes(kind)) ok = !this.players[other].hasEquipment(kind);
       // Apache Kid is unaffected by Diamonds played by others (his ability is off in a Duello!).
       if (ok && suit === "diamonds" && kind !== C.STANDOFF && this.diamondShield(this.players[other])) ok = false;
       // Legend Paul Regret: a BANG! at him costs another card from the hand.
-      if (ok && kind === C.SHOT && this.abilityOf(this.players[other]) === Ch.LEGEND_PAUL_REGRET && this.players[seat].hand.length < 2) ok = false;
+      if (ok && kind === C.SHOT && this.is(this.players[other], Ch.LEGEND_PAUL_REGRET) && this.players[seat].hand.length < 2) ok = false;
       if (ok) targets.push(other);
     }
     return targets;
@@ -597,7 +779,7 @@ export class GameState {
     return this.aliveSeats().filter((other) => {
       if (other === seat) return false;
       const them = this.players[other];
-      if (card.suit === "diamonds" && this.diamondShield(them)) return false;
+      if (this.suit(card) === "diamonds" && this.diamondShield(them)) return false;
       switch (card.kind) {
         case C.KNIFE:
         case C.DERRINGER:
@@ -617,9 +799,9 @@ export class GameState {
   /** What `seat` can do besides playing hand cards as themselves (see Mode). */
   getModes(seat: number): Mode[] {
     const modes: Mode[] = [];
-    if (this.phase !== Phase.PLAY || seat !== this.currentSeat || !this.isValidSeat(seat) || this.joshCard || this.turnLog.boast_pending) return modes;
+    if (this.phase !== Phase.PLAY || seat !== this.currentSeat || !this.isValidSeat(seat) || this.joshCard || this.turnLog.boast_pending || this.turnLog.boasted) return modes;
     const p = this.players[seat];
-    for (const card of p.equipment) {
+    for (const card of this.inFrontActive(p) ? p.equipment : []) {
       if (!C.GREEN_KINDS.includes(card.kind) || this.isGreenMissed(card.kind) || (card.turn ?? -1) >= this.turnNumber) continue;
       if (card.kind === C.CANTEEN && p.hp >= p.maxHp) continue;
       const aim = ![C.CANTEEN, C.PONY_EXPRESS, C.HOWITZER].includes(card.kind);
@@ -634,15 +816,16 @@ export class GameState {
       const targets = this.aliveSeats().filter((t) => t !== seat && this.distance(seat, t) <= this.weaponRange(seat));
       if (targets.length > 0) modes.push({ id: "legend_bang", label: "Free BANG!", cards: [], aim: true, targets, choice: false, action: { type: "legend_bang" } });
     }
-    if (this.abilityOf(p) === Ch.LEGEND_CALAMITY_JANET && this.canShootAgain(seat) && p.hand.length > 0) {
+    if (this.is(p, Ch.LEGEND_CALAMITY_JANET) && this.canShootAgain(seat) && p.hand.length > 0) {
       const targets = this.getValidTargets(seat, C.SHOT);
       if (targets.length > 0) modes.push({ id: "calamity", label: "Any card as a BANG!", cards: p.hand.map((c) => c.id), aim: true, targets, choice: false, action: { type: "calamity_bang" } });
     }
-    if (this.abilityOf(p) === Ch.LEGEND_ROSE_DOOLAN && !p.roseUsed) {
+    if (this.is(p, Ch.LEGEND_ROSE_DOOLAN) && !p.roseUsed) {
       const cards = this.roseCards(p).map((c) => c.id);
       const targets = this.getValidTargets(seat, C.HEIST);
       if (cards.length > 0 && targets.length > 0) modes.push({ id: "rose", label: "A blue card as a Panico!", cards, aim: true, targets, choice: true, action: { type: "rose_panic" } });
     }
+    modes.push(...this.extraModes(p));
     return modes;
   }
 
@@ -663,20 +846,24 @@ export class GameState {
 
   playKind(p: PlayerState, card: Card): string {
     const kind = card.kind;
-    if (kind === C.DODGE && this.abilityOf(p) === Ch.CALAMITY_JANET) return C.SHOT;
-    if (kind === C.DODGE && this.abilityOf(p) === Ch.LEGEND_CALAMITY_JANET) return C.SHOT;
+    if (kind === C.DODGE && this.is(p, Ch.CALAMITY_JANET)) return C.SHOT;
+    if (kind === C.DODGE && this.is(p, Ch.LEGEND_CALAMITY_JANET)) return C.SHOT;
     return kind;
   }
 
   /** Whether a card of `kind` can answer a request that needs `needed`. */
   countsAs(p: PlayerState, kind: string, needed: string): boolean {
+    if (needed === C.SHOT && this.ev(Ev.SERMON) && p.seat === this.currentSeat) return false;
+    if (this.ev(Ev.SHOWDOWN) && (needed === C.SHOT || kind === C.SHOT)) return true;
+    if (this.is(p, Ch.BIG_SPENCER) && kind === C.DODGE) return false;
+    if (needed === C.DODGE && (kind === C.BACKFIRE || kind === C.DUCK)) return true;
     if (kind === needed) return true;
     if (kind === C.SCHIVATA && needed === C.DODGE) return true;
-    if (this.abilityOf(p) === Ch.LEGEND_CALAMITY_JANET && (needed === C.DODGE || needed === C.SHOT)) return true;
-    if (this.abilityOf(p) === Ch.CALAMITY_JANET) {
+    if (this.is(p, Ch.LEGEND_CALAMITY_JANET) && (needed === C.DODGE || needed === C.SHOT)) return true;
+    if (this.is(p, Ch.CALAMITY_JANET)) {
       return (needed === C.DODGE && kind === C.SHOT) || (needed === C.SHOT && kind === C.DODGE);
     }
-    if (this.abilityOf(p) === Ch.ELENA_FUENTE && needed === C.DODGE) return true;
+    if (this.is(p, Ch.ELENA_FUENTE) && needed === C.DODGE) return true;
     return false;
   }
 
@@ -684,25 +871,55 @@ export class GameState {
   cardBlocker(seat: number, card: Card): string {
     const p = this.players[seat];
     const kind = this.playKind(p, card);
+    if (this.turnLog.boasted) return "You have boasted: now your turn ends.";
+    if (this.turnLog.cuffs && this.suit(card) !== this.turnLog.cuffs) return `Handcuffs: you can only play ${capitalize(this.turnLog.cuffs)} this turn.`;
     if (this.needsSecondCard(kind) && p.hand.length < 2) return "You need another card to discard.";
+    if (C.isEquipment(kind) || C.isWeapon(kind)) {
+      if (this.ev(Ev.JUDGE)) return "The Judge: no cards can be played in front of anyone.";
+      if (C.DANGEROUS_KINDS.includes(kind) && this.supply() < 3) return "There are no 3 Loads left for it.";
+    }
+    if (this.isBangCard(kind) && this.ev(Ev.SERMON)) return "The Sermon: no BANG! cards during your turn.";
     switch (kind) {
+      case C.ESCAPE:
+        return "Play it when someone else's brown card (not a BANG!) is aimed at you: you will be asked.";
+      case C.SAVED:
+        return "Play it when another player loses a life point: you will be asked.";
+      case C.AIM:
+        if (!p.hand.some((c) => c.kind === C.SHOT)) return "You need a BANG! card to go with it.";
+        if (!this.canShootAgain(seat)) return "You have already fired this turn.";
+        break;
+      case C.FANNING:
+        if (!this.canShootAgain(seat)) return "You have already fired this turn.";
+        break;
+      case C.LAST_CALL:
+      case C.NIP:
+        if (p.hp >= p.maxHp || p.ghost) return "You are already at full health.";
+        break;
+      case C.RELOADING:
+        if (this.supply() === 0) return "There are no Loads left.";
+        break;
       case C.DODGE:
       case C.SCHIVATA:
+      case C.BACKFIRE:
+      case C.DUCK:
         return `A ${C.displayName(kind)} can only be played when you are shot.`;
       case C.SHOT:
         if (!this.canShootAgain(seat)) return "You have already fired this turn.";
         break;
       case C.TONIC:
+        if (this.ev(Ev.REVEREND)) return "The Reverend: nobody can play a Birra.";
         if (this.aliveCount() <= 2) return "Birra has no effect with only two players left.";
-        if (p.hp >= p.maxHp) return "You are already at full health.";
+        if (p.hp >= p.maxHp || p.ghost) return "You are already at full health.";
         break;
     }
-    if (C.isEquipment(kind) && kind !== C.JAIL && p.hasEquipment(kind)) {
+    if (C.isEquipment(kind) && !C.PLACED_KINDS.includes(kind) && p.hasEquipment(kind)) {
       return `You already have a ${C.displayName(kind)} in play.`;
     }
-    if (C.targetingOf(kind) !== "none" && this.getValidTargets(seat, kind, str(card.suit)).length === 0) {
+    if (C.targetingOf(kind) !== "none" && this.getValidTargets(seat, kind, this.suit(card)).length === 0) {
       if (kind === C.JAIL) return "There is nobody to put in Jail: it can't be played on the Sheriff or on someone already in Jail.";
       if (kind === C.SHOT) return "Nobody is within your range.";
+      if (kind === C.GHOST) return "Nobody is out of the game yet.";
+      if (kind === C.SQUAW) return "Nobody has a card in play.";
       return "There is nobody you can use that on.";
     }
     return "";
@@ -725,7 +942,12 @@ export class GameState {
 
   /** Whether a card makes you discard a second card as well. */
   needsSecondCard(kind: string): boolean {
-    return [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME].includes(kind);
+    return [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME, C.AIM].includes(kind);
+  }
+
+  /** Cards that use up the one BANG! card of the turn. */
+  private isBangCard(kind: string): boolean {
+    return kind === C.SHOT || kind === C.AIM || kind === C.FANNING;
   }
 
   /** The green cards that stand in for a Mancato! from the turn after they were played. */
@@ -747,7 +969,7 @@ export class GameState {
       case Phase.PLAY:
         for (const card of p.hand) {
           if (this.cardBlocker(seat, card) === "") {
-            options[card.id] = this.getValidTargets(seat, this.playKind(p, card), str(card.suit));
+            options[card.id] = this.getValidTargets(seat, this.playKind(p, card), this.suit(card));
           }
         }
         break;
@@ -755,12 +977,8 @@ export class GameState {
         for (const card of p.hand) {
           if (this.pending.reason === REASON_TOLL || this.countsAs(p, card.kind, this.pending.needs)) options[card.id] = [];
         }
-        for (const card of p.equipment) {
-          // During Belle Star's turn the green cards in front of the others do nothing either.
-          if (this.inFrontActive(p) && this.isGreenMissed(card.kind) && this.pending.needs === C.DODGE && (card.turn ?? -1) < this.turnNumber) {
-            options[card.id] = [];
-          }
-        }
+        // During Belle Star's turn the green cards in front of the others do nothing either.
+        if (this.pending.needs === C.DODGE) for (const card of this.dodgeCards(p)) options[card.id] = [];
         break;
       case Phase.DISCARD:
         for (const card of p.hand) options[card.id] = [];
@@ -776,8 +994,9 @@ export class GameState {
   }
 
   handLimit(p: PlayerState): number {
-    if (p.hasEquipment(C.GR_GUN_BELT)) return 8;
-    if (this.abilityOf(p) === Ch.SEAN_MALLORY) return 10;
+    if (p.ghost) return 0;
+    if (this.works(p, C.GR_GUN_BELT)) return 8;
+    if (this.is(p, Ch.SEAN_MALLORY)) return 10;
     // Legends: someone on their last life point may still keep 2 cards.
     if (this.legendsOn && p.hp === 1) return 2;
     return Math.max(p.hp, 0);
@@ -789,7 +1008,7 @@ export class GameState {
     const p = this.players[seat];
     return (
       p.alive &&
-      (this.abilityOf(p) === Ch.SID_KETCHUM || this.abilityOf(p) === Ch.LEGEND_SID_KETCHUM) &&
+      (this.is(p, Ch.SID_KETCHUM) || this.is(p, Ch.LEGEND_SID_KETCHUM)) &&
       p.hp < p.maxHp &&
       p.hand.length >= 2
     );
@@ -804,6 +1023,7 @@ export class GameState {
     if (this.goldRush && !this.turnLog.boast_pending) actions.push(...this.goldActions(seat));
     if (this.joshCard) return actions;
     actions.push(...this.featActions(seat));
+    if (this.turnLog.boasted) return actions.filter((a) => a.type === "feat_boast_place");
     switch (this.abilityOf(p)) {
       case Ch.CHUCK_WENGAM:
         if (p.hp > 1) actions.push({ type: "chuck_draw", label: "Lose 1 health: draw 2 cards" });
@@ -835,13 +1055,13 @@ export class GameState {
     const choices: Action[] = [];
     if (this.phase !== Phase.DRAW || seat !== this.currentSeat) return choices;
     const p = this.players[seat];
-    if (p.character === Ch.VERA_CUSTER && p.copied === "") {
+    if (this.is(p, Ch.VERA_CUSTER) && p.copied === "") {
       for (const target of this.veraTargets(p)) {
         choices.push({ type: "vera_copy", target, label: `Take ${Ch.displayName(this.players[target].character)}'s ability` });
       }
       return choices;
     }
-    switch (this.abilityOf(p)) {
+    switch (this.drawAbility(p)) {
       case Ch.LEGEND_JESSE_JONES:
         for (const other of this.players) {
           if (other.seat === seat || !other.alive || other.hand.length === 0) continue;
@@ -930,7 +1150,7 @@ export class GameState {
     const revealedAll = this.phase === Phase.GAME_OVER;
     const valid = this.isValidSeat(seat);
     const publicPlayers: PublicPlayer[] = this.players.map((p) => {
-      const showsRole = revealedAll || this.threePlayer || p.seat === seat || p.role === R.WARDEN || !p.alive;
+      const showsRole = revealedAll || this.threePlayer || p.seat === seat || p.role === R.WARDEN || !p.alive || p.revealed;
       return {
         seat: p.seat,
         name: p.name,
@@ -947,6 +1167,10 @@ export class GameState {
         distance: valid && this.players[seat].alive ? this.distance(seat, p.seat) : 0,
         fame: p.fame,
         legend: p.legend,
+        load: p.load,
+        ghost: p.alive && p.ghost !== "",
+        deck_chars: [...p.deckChars],
+        shown_hand: this.ev(Ev.SACAGAWAY) && p.alive ? clone(p.hand) : null,
       };
     });
 
@@ -955,16 +1179,16 @@ export class GameState {
     let myLook: Card[] = [];
     if (valid) {
       myHand = clone(this.players[seat].hand);
-      if (this.phase === Phase.CHOOSE_CHARACTER && this.abilityOf(this.players[seat]) === "") {
+      if (this.phase === Phase.CHOOSE_CHARACTER && this.players[seat].character === "") {
         myOffers = [...this.players[seat].offers];
       }
-      if (this.phase === Phase.DRAW && seat === this.currentSeat && this.abilityOf(this.players[seat]) === Ch.KIT_CARLSON) {
+      if (this.phase === Phase.DRAW && seat === this.currentSeat && this.kitLook.length > 0) {
         myLook = clone(this.kitLook);
       }
     }
     const choosing: number[] = [];
     if (this.phase === Phase.CHOOSE_CHARACTER) {
-      for (const p of this.players) if (this.abilityOf(p) === "") choosing.push(p.seat);
+      for (const p of this.players) if (p.character === "") choosing.push(p.seat);
     }
 
     return {
@@ -1001,9 +1225,21 @@ export class GameState {
       log: this.logLines.slice(Math.max(this.logLines.length - VIEW_LOG_LINES, 0)),
       log_total: this.logTotal,
       draws: clone(this.draws),
-      // The Hearts someone could discard to leave Jail are still secret.
-      flip: this.flipWaiting?.kind === JAIL_HEART && this.flipWaiting.seat !== seat ? { ...clone(this.flipWaiting), cards: [] } : clone(this.flipWaiting),
+      flip: this.flipFor(seat),
+      order: [...this.order],
+      events: ["main", "west"].filter((pile) => this.eventNow[pile]).map((pile) => ({ id: this.eventNow[pile], left: this.eventPile[pile].length })),
+      events_on: this.eventPile.main.length > 0 || this.eventPile.west.length > 0,
+      armed: this.armed,
     };
+  }
+
+  /** The choice being made, without what is secret: cards from a hand, and the options of a question. */
+  private flipFor(seat: number): FlipShown | null {
+    const flip = clone(this.flipWaiting);
+    if (!flip || flip.seat === seat) return flip;
+    if (flip.kind === JAIL_HEART || flip.kind === CHOICE) flip.cards = [];
+    if (flip.ask) flip.ask = { ...flip.ask, body: "", options: [] };
+    return flip;
   }
 
   // ===========================================================================
@@ -1019,7 +1255,8 @@ export class GameState {
    */
   applyAction(seat: number, action: Action): string {
     if (this.phase === Phase.FLIP) return this.chooseFlip(seat, action);
-    if (!this.humanSeats.some((s) => this.players[s]?.alive && (this.legendsOn || this.flipCount(this.players[s]) > 1))) {
+    const asks = this.sets.some((set) => ![C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH].includes(set));
+    if (this.phase === Phase.GAME_OVER || !this.humanSeats.some((s) => asks || (this.players[s]?.alive && this.flipCount(this.players[s]) > 1))) {
       return this.applyActionNow(seat, action);
     }
     this.flipAnswers = [];
@@ -1028,6 +1265,7 @@ export class GameState {
 
   private applyWithFlips(before: Record<string, unknown>, seat: number, action: Action): string {
     this.flipNext = 0;
+    this.live = true;
     try {
       return this.applyActionNow(seat, action);
     } catch (stop) {
@@ -1036,6 +1274,8 @@ export class GameState {
       this.flipPaused = { before, seat, action: clone(action), logTotal: this.logTotal };
       this.phase = Phase.FLIP;
       return "";
+    } finally {
+      this.live = false;
     }
   }
 
@@ -1043,7 +1283,9 @@ export class GameState {
     const paused = this.flipPaused!;
     if (seat !== this.flipWaiting!.seat) return "It is not your move.";
     const id = num(action, "card_id", -1);
-    if (str(action?.type) !== "choose_flip" || !(this.flipWaiting!.cards.some((c) => c.id === id) || (id === -1 && this.flipWaiting!.kind === JAIL_HEART))) return "Choose one of the flipped cards.";
+    const asked = this.flipWaiting!.ask;
+    if (asked && (str(action?.type) !== "choose_flip" || id < 0 || id >= asked.options.length)) return "Choose one of the options.";
+    if (!asked && (str(action?.type) !== "choose_flip" || !(this.flipWaiting!.cards.some((c) => c.id === id) || (id === -1 && this.flipWaiting!.kind === JAIL_HEART)))) return "Choose one of the flipped cards.";
     // Lines added while waiting (someone left, say) are not part of the action: keep them.
     const news = this.logTotal > paused.logTotal ? this.logLines.slice(paused.logTotal - this.logTotal) : [];
     this.flipAnswers.push({ id, news });
@@ -1055,8 +1297,42 @@ export class GameState {
 
   /** The whole game except the bookkeeping of a waiting choice. */
   private snapshot(): Record<string, unknown> {
-    const { humanSeats: _h, flipWaiting: _w, flipPaused: _p, flipAnswers: _a, flipNext: _n, ...game } = this as unknown as Record<string, unknown>;
+    const { humanSeats: _h, live: _l, flipWaiting: _w, flipPaused: _p, flipAnswers: _a, flipNext: _n, ...game } = this as unknown as Record<string, unknown>;
     return deepCopy(game);
+  }
+
+  /**
+   * Asks `p` something in the middle of an action and returns the number of the option they take.
+   * A bot takes `suggested` at once. A person is shown the question: the action stops there and is
+   * played again from the start with the answer, as with flipped cards (see applyAction).
+   */
+  choose(p: PlayerState, title: string, body: string, options: ChoiceOption[], suggested = 0): number {
+    if (options.length <= 1) return options.length - 1;
+    if (!this.live || !this.humanSeats.includes(p.seat)) return suggested;
+    const answer = this.flipAnswers[this.flipNext++];
+    if (!answer) throw new FlipChoice({ seat: p.seat, kind: CHOICE, cards: [], ask: { title, body, options: clone(options) }, suggested });
+    for (const line of answer.news) this.addLog(line);
+    return answer.id;
+  }
+
+  private yes(p: PlayerState, title: string, body: string, yes: string, no: string, suggested: boolean): boolean {
+    return this.choose(p, title, body, [{ label: yes }, { label: no }], suggested ? 0 : 1) === 0;
+  }
+
+  /** `p` picks one of `cards`, or none when there is a `skip` option. */
+  private chooseCard(p: PlayerState, title: string, body: string, cards: Card[], suggested: number, skip = ""): Card | null {
+    const options: ChoiceOption[] = cards.map((card) => ({ label: C.displayName(card.kind), card }));
+    if (skip) options.push({ label: skip });
+    return cards[this.choose(p, title, body, options, suggested)] ?? null;
+  }
+
+  /** `p` picks one of `seats` (-1 with the `skip` option). Bots go for an enemy, or skip. */
+  private chooseSeat(p: PlayerState, title: string, body: string, seats: number[], skip = "", friendly = false): number {
+    const options: ChoiceOption[] = seats.map((seat) => ({ label: this.players[seat].name, seat }));
+    if (skip) options.push({ label: skip });
+    const enemy = pickEnemy(this, p.seat, seats);
+    const at = friendly ? -1 : seats.indexOf(enemy);
+    return seats[this.choose(p, title, body, options, at !== -1 ? at : skip ? seats.length : 0)] ?? -1;
   }
 
   private applyActionNow(seat: number, action: Action): string {
@@ -1119,6 +1395,10 @@ export class GameState {
         if (this.phase !== Phase.PLAY) return "You can only do that on your turn.";
         result = this.useGreen(seat, action);
         break;
+      case "use":
+        if (this.phase !== Phase.PLAY) return "You can only do that on your turn.";
+        result = this.useMode(seat, action);
+        break;
       case "calamity_bang":
       case "rose_panic":
       case "legend_bang":
@@ -1170,60 +1450,88 @@ export class GameState {
   }
 
   private playCard(seat: number, cardId: number, target: number, targetCard: number, extraId = -1): string {
+    const result = this.playCardNow(seat, cardId, target, targetCard, extraId);
+    if (result === "") this.cardPlayed(this.lastPlayedCard);
+    return result;
+  }
+
+  /** The current player has played a card from their hand. */
+  private cardPlayed(card: Card | null): void {
+    this.turnLog.bell = false; // The Bell Tower only helps with one card.
+    this.turnLog.played = Number(this.turnLog.played ?? 0) + 1;
+    if (card) (this.turnLog.kinds ??= []).push(card.kind);
+  }
+
+  private playCardNow(seat: number, cardId: number, target: number, targetCard: number, extraId: number): string {
     const p = this.players[seat];
     const card = this.findCard(p.hand, cardId);
     if (!card) return "You don't have that card.";
     const error = this.validatePlay(seat, card, target, targetCard, extraId);
     if (error !== "") return error;
 
-    this.takeCard(p.hand, cardId);
     const kind = this.playKind(p, card);
-    if (this.needsSecondCard(kind)) this.discardPile.push(this.takeCard(p.hand, extraId)!);
+    this.takeCard(p.hand, cardId);
+    this.turnLog.repeat = null;
+    if (this.needsSecondCard(kind)) this.toss(this.takeCard(p.hand, extraId)!);
     if (HOSTILE_KINDS.includes(kind)) this.noteHostility(seat, target);
 
     if (C.isWeapon(kind)) {
-      if (p.weapon) this.discardPile.push(p.weapon);
+      if (p.weapon) this.toss(p.weapon);
       p.weapon = card;
       this.addLog(`${p.name} equips a ${C.displayName(kind)}.`);
+      this.putInPlay(p, card);
       return "";
     }
-    if (kind === C.JAIL) {
+    if (C.PLACED_KINDS.includes(kind)) {
       this.players[target].equipment.push(card);
-      this.addLog(`${p.name} puts a Jail in front of ${this.players[target].name}.`);
+      this.addLog(`${p.name} puts a ${C.displayName(kind)} in front of ${this.players[target].name}.`);
+      if (kind === C.GHOST) {
+        this.players[target].alive = true;
+        this.players[target].ghost = "card";
+        this.addLog(`${this.players[target].name} is back in the game as a ghost.`);
+      }
+      this.putInPlay(p, card);
       return "";
     }
     if (C.isEquipment(kind)) {
       card.turn = this.turnNumber; // Green cards wait a turn before they can be used.
       p.equipment.push(card);
       this.addLog(`${p.name} equips a ${C.displayName(kind)}.`);
+      this.putInPlay(p, card);
       return "";
     }
 
-    this.discardPile.push(card);
+    this.toss(card);
     this.lastPlayedCard = card;
+    if (this.isBangCard(kind)) this.shotsThisTurn += 1;
+    this.brownEffect(seat, kind, card, target, targetCard);
+    if (this.is(p, Ch.LEE_VAN_KLIFF)) this.turnLog.repeat = { kind, card: clone(card) };
+    if (kind === C.STAGECOACH || kind === C.WAGON) this.reveal("west");
+    return "";
+  }
+
+  /** What a brown card does once it is played. Lee Van Kliff can have it a second time. */
+  private brownEffect(seat: number, kind: string, card: Card, target: number, targetCard: number): void {
+    const p = this.players[seat];
     const t = this.players[target];
-    if (AIMED_BROWN.includes(kind) && this.abilityOf(t) === Ch.LEGEND_JOURDONNAIS) {
-      this.addLog(`${p.name} plays ${C.displayName(kind)} on ${t.name}.`);
-      if (this.ignoresCard(t)) return "";
-    }
+    if (AIMED_BROWN.includes(kind) && this.avoids(t, kind, card, seat, true)) return;
     switch (kind) {
       case C.SHOT: {
-        this.shotsThisTurn += 1;
         // Calamity Janet and the like: say which card it really was.
         this.addLog(`${p.name} shoots at ${t.name}!${card.kind === C.SHOT ? "" : ` (${C.displayName(card.kind)})`}`);
         if (seat === this.currentSeat && this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
-        this.shootCard(seat, target);
+        this.shootCard(seat, target, card);
         break;
       }
       case C.TONIC:
         this.heal(p, this.beerAmount(p));
         this.addLog(`${p.name} drinks a Birra (${p.hp}/${p.maxHp}).`);
-        this.beerPlayed();
+        this.beerPlayed(p);
         break;
       case C.SALOON:
         for (const other of this.players) {
           // Apache Kid is unaffected by a Diamonds card played by someone else.
-          const unaffected = other.seat !== seat && this.diamondShield(other) && str(card.suit) === "diamonds";
+          const unaffected = other.seat !== seat && this.diamondShield(other) && this.suit(card) === "diamonds";
           if (other.alive && !unaffected) this.heal(other, 1);
         }
         this.addLog(`${p.name} buys a round at the Saloon. Everyone heals.`);
@@ -1238,7 +1546,7 @@ export class GameState {
         break;
       case C.RAG_TIME: {
         const taken = this.takeFromPlayer(t, targetCard);
-        if (taken) p.hand.push(taken);
+        if (taken) this.takeIntoHand(p, taken);
         this.addLog(`${p.name} takes a card from ${t.name} (Rag Time).`);
         break;
       }
@@ -1248,13 +1556,13 @@ export class GameState {
         break;
       case C.HEIST: {
         const stolen = this.takeFromPlayer(t, targetCard);
-        if (stolen) p.hand.push(stolen);
+        if (stolen) this.takeIntoHand(p, stolen);
         this.addLog(`${p.name} plays Panico! on ${t.name}.`);
         break;
       }
       case C.SABOTAGE: {
         const ruined = this.takeFromPlayer(t, targetCard);
-        if (ruined) this.discardPile.push(ruined);
+        if (ruined) this.toss(ruined);
         this.addLog(`${p.name} plays Cat Balou on ${t.name}'s ${C.displayName(ruined ? ruined.kind : "")}.`);
         break;
       }
@@ -1264,11 +1572,11 @@ export class GameState {
         break;
       case C.STAMPEDE:
         this.addLog(`${p.name} starts an Indiani! attack!`);
-        this.askEveryoneElse(REASON_STAMPEDE, C.SHOT, seat, str(card.suit), true);
+        this.askEveryoneElse(REASON_STAMPEDE, C.SHOT, seat, this.suit(card), card);
         break;
       case C.VOLLEY:
         this.addLog(`${p.name} fires a Gatling!`);
-        this.askEveryoneElse(REASON_VOLLEY, C.DODGE, seat, str(card.suit), true);
+        this.askEveryoneElse(REASON_VOLLEY, C.DODGE, seat, this.suit(card), card);
         break;
       case C.EMPORIO:
         this.addLog(`${p.name} opens the General Store!`);
@@ -1290,28 +1598,48 @@ export class GameState {
         this.heal(t, 1);
         this.addLog(`${p.name} pours a Tequila for ${t.name} (${t.hp}/${t.maxHp}).`);
         break;
+      default:
+        this.newBrownEffect(seat, kind, card, target, targetCard);
     }
-    return "";
   }
 
   /** A BANG! card on its way to its target. */
-  private shootCard(seat: number, target: number): void {
-    if (this.abilityOf(this.players[target]) === Ch.LEGEND_PAUL_REGRET && this.players[seat].hand.length > 0) {
+  private shootCard(seat: number, target: number, card: Card): void {
+    if (this.is(this.players[target], Ch.LEGEND_PAUL_REGRET) && this.players[seat].hand.length > 0) {
       this.addLog(`${this.players[seat].name} must discard another card to shoot at ${this.players[target].name} (Paul Regret).`);
-      this.ask(REASON_TOLL, "", seat, seat, { target });
+      this.ask(REASON_TOLL, "", seat, seat, { target, shot_card: card });
       return;
     }
-    if (this.ignoresCard(this.players[target])) return;
-    this.bang(seat, target, true);
+    if (this.avoids(this.players[target], C.SHOT, card, seat, true)) return;
+    this.bang(seat, target, { card });
   }
 
-  /** Legend Jourdonnais: a "draw!" of J, Q, K or A ignores a brown card aimed at him. */
-  private ignoresCard(t: PlayerState): boolean {
-    if (this.abilityOf(t) !== Ch.LEGEND_JOURDONNAIS) return false;
-    const flipped = this.judge(t, DRAW_JOURDONNAIS);
-    const ignored = !!flipped && this.judgmentGood(DRAW_JOURDONNAIS, flipped);
-    this.addLog(ignored ? `${t.name} ignores the card (Jourdonnais).` : `${t.name} can't ignore the card.`);
-    return ignored;
+  /** Whether `t` avoids a brown card that `from` played at them (`single`) or at everyone. */
+  private avoids(t: PlayerState, kind: string, card: Card, from: number, single: boolean): boolean {
+    if (!t.alive || t.seat === from) return false;
+    const name = C.displayName(kind);
+    const who = this.players[from].name;
+    if (this.is(t, Ch.LEGEND_JOURDONNAIS)) {
+      if (kind !== C.SHOT) this.addLog(`${who} plays ${name} on ${t.name}.`);
+      const flipped = this.judge(t, DRAW_JOURDONNAIS);
+      const ignored = !!flipped && this.judgmentGood(DRAW_JOURDONNAIS, flipped);
+      this.addLog(ignored ? `${t.name} ignores the card (Jourdonnais).` : `${t.name} can't ignore the card.`);
+      if (ignored) return true;
+    }
+    const rank = card.rank ?? 0;
+    if (single && this.is(t, Ch.MS_ABIGAIL) && (rank >= 11 || rank === 1)) {
+      this.addLog(`${t.name} ignores the ${name} of ${who}: it is a ${RANK_NAMES[rank]} (Ms. Abigail).`);
+      return true;
+    }
+    if (kind === C.SHOT) return false;
+    const escapes = t.hand.filter((c) => c.kind === C.ESCAPE || (c.kind === C.DODGE && this.is(t, Ch.MICK_DEFENDER)));
+    if (escapes.length === 0) return false;
+    const used = this.chooseCard(t, name, `${who} plays ${name}${single ? " on you" : ""}. Avoid it?`, escapes, 0, "Don't avoid it");
+    if (!used) return false;
+    this.toss(this.takeCard(t.hand, used.id)!);
+    this.addLog(`${t.name} avoids the ${name} of ${who} (${C.displayName(used.kind)}).`);
+    this.mollyDraws(t, used, "");
+    return true;
   }
 
   /** The Legends' own actions: Calamity Janet's and Rose Doolan's cards, Willy's and Sid's free BANG!. */
@@ -1336,27 +1664,22 @@ export class GameState {
     }
     if (type === "calamity_bang") {
       const card = this.findCard(p.hand, cardId)!;
-      if (card.suit === "diamonds" && this.diamondShield(t)) return "Apache Kid is unaffected by Diamonds.";
-      this.discardPile.push(this.takeCard(p.hand, cardId)!);
-      this.lastPlayedCard = card;
-      this.shotsThisTurn += 1;
-      this.noteHostility(seat, target);
-      this.addLog(`${p.name} shoots at ${t.name}! (${C.displayName(card.kind)})`);
-      if (this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
-      this.shootCard(seat, target);
+      if (this.suit(card) === "diamonds" && this.diamondShield(t)) return "Apache Kid is unaffected by Diamonds.";
+      this.toss(this.takeCard(p.hand, cardId)!);
+      this.anyCardBang(seat, target, card);
       return "";
     }
     // Rose Doolan
     const wanted = num(action, "target_card", RANDOM_HAND_CARD);
     if (wanted === RANDOM_HAND_CARD ? t.hand.length === 0 : !this.isInPlay(t, wanted)) return "Pick one of their cards.";
     const blue = this.findCard(p.hand, cardId) ? this.takeCard(p.hand, cardId)! : this.takeFromPlayer(p, cardId)!;
-    this.discardPile.push(blue);
+    this.toss(blue);
     p.roseUsed = true;
     this.noteHostility(seat, target);
     this.addLog(`${p.name} plays Panico! on ${t.name} with a ${C.displayName(blue.kind)} (Rose Doolan).`);
-    if (this.ignoresCard(t)) return "";
+    if (this.avoids(t, C.HEIST, blue, seat, true)) return "";
     const stolen = this.takeFromPlayer(t, wanted);
-    if (stolen) p.hand.push(stolen);
+    if (stolen) this.takeIntoHand(p, stolen);
     return "";
   }
 
@@ -1366,9 +1689,11 @@ export class GameState {
     const kind = this.playKind(this.players[seat], card);
     if (this.needsSecondCard(kind)) {
       if (extraId === card.id || !this.findCard(this.players[seat].hand, extraId)) return "Pick a second card to discard.";
+      if (kind === C.AIM && this.findCard(this.players[seat].hand, extraId)!.kind !== C.SHOT) return "Aim goes with a BANG! card: pick that one.";
     }
     if (C.targetingOf(kind) === "none") return "";
-    if (!this.getValidTargets(seat, kind, str(card.suit)).includes(target)) return `Pick a valid target for ${C.displayName(kind)}.`;
+    if (!this.getValidTargets(seat, kind, this.suit(card)).includes(target)) return `Pick a valid target for ${C.displayName(kind)}.`;
+    if (kind === C.SQUAW && !this.isInPlay(this.players[target], targetCard)) return "Pick a card in play.";
     if (kind === C.HEIST || kind === C.SABOTAGE || kind === C.RAG_TIME) {
       const victim = this.players[target];
       if (targetCard === RANDOM_HAND_CARD) {
@@ -1387,11 +1712,12 @@ export class GameState {
     if (reason === REASON_TOLL) {
       const paid = this.takeCard(this.players[seat].hand, cardId);
       if (!paid) return "Discard a card from your hand.";
-      this.discardPile.push(paid);
+      this.toss(paid);
       const target = Number(this.pending.target);
+      const shotCard: Card = this.pending.shot_card;
       this.pending = {};
       this.phase = Phase.PLAY;
-      if (!this.ignoresCard(this.players[target])) this.bang(seat, target, true);
+      if (!this.avoids(this.players[target], C.SHOT, shotCard, seat, true)) this.bang(seat, target, { card: shotCard });
       return "";
     }
     if (cardId === -1) {
@@ -1399,23 +1725,17 @@ export class GameState {
       return "";
     }
     const p = this.players[seat];
-    let card = this.findCard(p.hand, cardId);
-    if (card) {
-      if (!this.countsAs(p, card.kind, this.pending.needs)) return `You need a ${C.displayName(this.pending.needs)} for that.`;
-      this.discardPile.push(this.takeCard(p.hand, cardId)!);
+    // A Mancato!, from the hand or (the turn after it was played) a green one or a Crate in front of you.
+    const card = this.pending.needs === C.DODGE ? this.dodgeCards(p).find((c) => c.id === cardId) ?? null : this.findCard(p.hand, cardId);
+    if (!card) return this.findCard(p.hand, cardId) ? `You need a ${C.displayName(this.pending.needs)} for that.` : "You don't have that card.";
+    if (!this.countsAs(p, card.kind, this.pending.needs) && this.pending.needs !== C.DODGE) return `You need a ${C.displayName(this.pending.needs)} for that.`;
+    if (this.pending.needs === C.DODGE) {
+      this.dodge(p, card, Number(this.pending.attacker), reason);
+      if (this.isOver()) return "";
     } else {
-      // A green Mancato! in front of you (a Sombrero, a Ten Gallon Hat, a Bible or an Iron Plate): from the next turn on.
-      card = this.findCard(p.equipment, cardId);
-      if (!card || !this.inFrontActive(p) || !this.isGreenMissed(card.kind) || (card.turn ?? -1) >= this.turnNumber || this.pending.needs !== C.DODGE) {
-        return "You don't have that card.";
-      }
-      this.discardPile.push(this.takeCard(p.equipment, cardId)!);
+      this.toss(this.takeCard(p.hand, cardId)!);
+      this.mollyDraws(p, card, reason);
     }
-    if (this.missedDraws(card.kind)) {
-      this.draw(p, 1);
-      this.addLog(`${p.name} draws a card after the Mancato! (${C.displayName(card.kind)}).`);
-    }
-    this.mollyDraws(p, card, reason);
 
     // Named when it is not the usual card (a Sombrero, or Calamity Janet's Bang! as a Mancato!).
     const other = card.kind === this.pending.needs ? "" : ` (${C.displayName(card.kind)})`;
@@ -1426,6 +1746,7 @@ export class GameState {
         if (this.pending.dodges_left > 0) this.addLog(`${p.name} dodges, but needs one more Mancato!${other}`);
         else {
           this.addLog(`${p.name} dodges the shot${other}.`);
+          this.missed(this.pending, p);
           this.finishRequest();
         }
         break;
@@ -1456,19 +1777,18 @@ export class GameState {
   /** Brawl: the attacker picks, for each other player with cards in turn, one card to discard. */
   private startBrawl(attacker: number): void {
     this.pendingQueue = [];
-    const count = this.players.length;
-    for (let step = 1; step < count; step++) {
-      const seat = (attacker + step) % count;
+    for (let step = 1; step < this.players.length; step++) {
+      const seat = this.seatAfter(attacker, step);
       if (this.players[seat].alive && this.players[seat].hasAnyCard()) this.pendingQueue.push(seat);
     }
-    this.pending = { reason: REASON_BRAWL, needs: "", responder: -1, attacker };
+    this.pending = { reason: REASON_BRAWL, needs: "", responder: -1, attacker, card: clone(this.lastPlayedCard) };
     this.brawlNext();
   }
 
   private brawlNext(): void {
     while (this.pendingQueue.length > 0) {
       const seat = this.pendingQueue.shift()!;
-      if (this.players[seat].alive && this.players[seat].hasAnyCard() && !this.ignoresCard(this.players[seat])) {
+      if (this.players[seat].alive && this.players[seat].hasAnyCard() && !this.avoids(this.players[seat], C.BRAWL, this.pending.card, Number(this.pending.attacker), false)) {
         this.pending.victim = seat;
         this.pending.responder = Number(this.pending.attacker);
         this.phase = Phase.RESPOND;
@@ -1488,7 +1808,7 @@ export class GameState {
       if (!this.isInPlay(victim, cardId)) return `That card is not in front of ${victim.name}.`;
       card = this.takeFromPlayer(victim, cardId);
     }
-    if (card) this.discardPile.push(card);
+    if (card) this.toss(card);
     this.addLog(`${this.players[attacker].name} makes ${victim.name} discard a card.`);
     this.brawlNext();
     return "";
@@ -1503,9 +1823,9 @@ export class GameState {
 
   private chuckDraw(seat: number): string {
     const p = this.players[seat];
-    if (this.abilityOf(p) !== Ch.CHUCK_WENGAM) return "Only Chuck Wengam can do that.";
+    if (!this.is(p, Ch.CHUCK_WENGAM)) return "Only Chuck Wengam can do that.";
     if (p.hp <= 1) return "He cannot lose his last life point this way.";
-    this.damage(p, 1, seat);
+    this.damage(p, 1, seat, true);
     this.draw(p, 2);
     this.addLog(`${p.name} loses a life point and draws 2 cards.`);
     return "";
@@ -1513,12 +1833,12 @@ export class GameState {
 
   private joseDraw(seat: number, cardId: number): string {
     const p = this.players[seat];
-    if (this.abilityOf(p) !== Ch.JOSE_DELGADO) return "Only José Delgado can do that.";
+    if (!this.is(p, Ch.JOSE_DELGADO)) return "Only José Delgado can do that.";
     if (p.joseUses >= 2) return "He can use this twice per turn.";
     const card = this.findCard(p.hand, cardId);
     if (!card) return "You don't have that card.";
     if (!this.isBlue(card.kind)) return "Only a blue-bordered card can be discarded for this.";
-    this.discardPile.push(this.takeCard(p.hand, cardId)!);
+    this.toss(this.takeCard(p.hand, cardId)!);
     p.joseUses += 1;
     this.draw(p, 2);
     this.addLog(`${p.name} discards a ${C.displayName(card.kind)} and draws 2 cards.`);
@@ -1527,7 +1847,7 @@ export class GameState {
 
   private holydayBang(seat: number, action: Action): string {
     const p = this.players[seat];
-    if (this.abilityOf(p) !== Ch.DOC_HOLYDAY) return "Only Doc Holyday can do that.";
+    if (!this.is(p, Ch.DOC_HOLYDAY)) return "Only Doc Holyday can do that.";
     if (p.docUsed) return "He can do this once per turn.";
     const ids: number[] = Array.isArray(action.card_ids) ? action.card_ids.map(Number) : [];
     if (ids.length !== 2 || ids[0] === ids[1]) return "Pick two different cards.";
@@ -1540,10 +1860,10 @@ export class GameState {
     const target = num(action, "target", -1);
     if (!this.isValidSeat(target) || target === seat || !this.players[target].alive) return "Pick a player to shoot.";
     if (this.distance(seat, target) > this.weaponRange(seat)) return "That player is out of range.";
-    if (this.diamondShield(this.players[target]) && cards[0].suit === "diamonds" && cards[1].suit === "diamonds") {
+    if (this.diamondShield(this.players[target]) && cards.every((c) => this.suit(c) === "diamonds")) {
       return "Apache Kid needs one of the two cards to be something other than Diamonds.";
     }
-    for (const id of ids) this.discardPile.push(this.takeCard(p.hand, id)!);
+    for (const id of ids) this.toss(this.takeCard(p.hand, id)!);
     p.docUsed = true;
     this.noteHostility(seat, target);
     this.addLog(`${p.name} discards two cards for a BANG! at ${this.players[target].name}.`);
@@ -1566,7 +1886,7 @@ export class GameState {
     this.pendingQueue = [];
     const count = this.players.length;
     for (let step = 0; step < count; step++) {
-      const seat = (attacker + step) % count;
+      const seat = this.seatAfter(attacker, step);
       if (this.players[seat].alive) this.pendingQueue.push(seat);
     }
     this.pending = { reason: REASON_EMPORIO, needs: "", responder: -1, attacker, cards: revealed };
@@ -1587,20 +1907,34 @@ export class GameState {
   /** A Bang! from `seat` at `target`: the target needs a Mancato!. A BANG! card from Slab the
    *  Killer needs two; his other shots (Gatling!, Punch, Knife, Derringer...) need one, as the
    *  official FAQ says. A Barrel that works counts as one Mancato!. */
-  private bang(seat: number, target: number, bangCard = false): void {
+  private bang(seat: number, target: number, shot: { card?: Card; damage?: number; flint?: number; dodges?: number } = {}): void {
     const p = this.players[seat];
     const victim = this.players[target];
-    if (this.abilityOf(p) === Ch.LEGEND_SLAB_THE_KILLER) {
+    if (!victim.alive || this.isOver()) return;
+    const info: Pending = { attacker: seat, bang_card: !!shot.card, damage: shot.damage ?? 1, flint: shot.flint ?? -1 };
+    let sure = this.is(p, Ch.LEGEND_SLAB_THE_KILLER);
+    if (shot.card) sure = this.weaponTricks(p, victim, shot.card, info) || sure;
+    if (shot.card && this.is(p, Ch.COLORADO_BILL)) {
+      const flipped = this.judge(p, DRAW_COLORADO);
+      if (flipped && this.judgmentGood(DRAW_COLORADO, flipped)) sure = true;
+    }
+    if (sure) {
       this.addLog(`${p.name}'s BANG! cannot be canceled.`);
-      this.damage(victim, 1, seat);
+      if (victim.hp === victim.maxHp && seat === this.currentSeat) this.turnLog.full_hit = true;
+      this.hit(victim, info.damage, seat);
+      this.suppressed = -1;
       return;
     }
-    let dodges = bangCard && this.abilityOf(p) === Ch.SLAB_THE_KILLER ? 2 : 1;
+    let dodges = shot.dodges ?? (shot.card && this.is(p, Ch.SLAB_THE_KILLER) ? 2 : 1);
     if (this.barrelSaves(victim)) {
       dodges -= 1;
-      if (dodges <= 0) return;
+      if (dodges <= 0) {
+        this.missed(info, victim);
+        this.suppressed = -1;
+        return;
+      }
     }
-    this.ask(REASON_SHOT, C.DODGE, target, seat, { dodges_left: dodges });
+    this.ask(REASON_SHOT, C.DODGE, target, seat, { ...info, dodges_left: dodges });
   }
 
   /** Uses a green card in front of you (from the turn after it was played): it is discarded for its effect. */
@@ -1614,7 +1948,7 @@ export class GameState {
     if (card.kind === C.CANTEEN && p.hp >= p.maxHp) return "You are already at full health.";
     const use = () => {
       this.takeCard(p.equipment, card.id);
-      this.discardPile.push(card);
+      this.toss(card);
       this.lastPlayedCard = card;
     };
     switch (card.kind) {
@@ -1631,7 +1965,7 @@ export class GameState {
       case C.HOWITZER:
         use();
         this.addLog(`${p.name} fires the Howitzer!`);
-        this.askEveryoneElse(REASON_VOLLEY, C.DODGE, seat, str(card.suit));
+        this.askEveryoneElse(REASON_VOLLEY, C.DODGE, seat, this.suit(card));
         return "";
     }
     const target = num(action, "target", -1);
@@ -1643,12 +1977,13 @@ export class GameState {
       if (wanted === RANDOM_HAND_CARD && t.hand.length === 0) return "Pick one of their cards in front of them.";
       use();
       this.noteHostility(seat, target);
-      const taken = this.takeFromPlayer(t, wanted)!;
+      const taken = this.takeFromPlayer(t, wanted);
+      if (!taken) return "";
       if (card.kind === C.CONESTOGA) {
-        p.hand.push(taken);
+        this.takeIntoHand(p, taken);
         this.addLog(`${p.name} uses the Conestoga on ${t.name}.`);
       } else {
-        this.discardPile.push(taken);
+        this.toss(taken);
         this.addLog(`${p.name} makes ${t.name} discard a card (Can Can).`);
       }
       return "";
@@ -1662,19 +1997,19 @@ export class GameState {
   }
 
   private beerAmount(p: PlayerState): number {
-    return this.abilityOf(p) === Ch.TEQUILA_JOE ? 2 : 1;
+    return this.is(p, Ch.TEQUILA_JOE) ? 2 : 1;
   }
 
   /** Molly Stark draws when she plays a Mancato! or a BANG! out of turn. A BANG! used in a
    *  Duello! waits until the Duello! is over. */
   private mollyDraws(p: PlayerState, card: Card, reason: string): void {
-    if (this.abilityOf(p) !== Ch.MOLLY_STARK || p.seat === this.currentSeat) return;
+    if (!this.is(p, Ch.MOLLY_STARK) || p.seat === this.currentSeat) return;
     let kind = card.kind;
     if (kind === C.BIBLE) kind = C.DODGE; // The Bible is a Mancato!, so it counts for Molly Stark too.
     if (kind === C.SHOT && reason === REASON_STANDOFF) {
       this.pending.molly_debt = Number(this.pending.molly_debt ?? 0) + 1;
       this.pending.molly_seat = p.seat;
-    } else if (kind === C.DODGE || kind === C.SCHIVATA || kind === C.SHOT) {
+    } else if ([C.DODGE, C.SCHIVATA, C.SHOT, C.BACKFIRE, C.DUCK, C.ESCAPE].includes(kind)) {
       this.draw(p, 1);
       this.addLog(`${p.name} draws a card (Molly Stark).`);
     }
@@ -1706,14 +2041,34 @@ export class GameState {
     if (reason === REASON_SHOT && source === this.currentSeat && source !== seat && p.hp === p.maxHp) this.turnLog.full_hit = true;
     // The Wilhelm Scream also counts a hit at distance 1 on someone with a Mustang.
     if (reason === REASON_SHOT && source === this.currentSeat && p.hasEquipment(C.MUSTANG)) this.turnLog.far_bang = true;
-    this.damage(p, 1, source);
-    if (this.phase === Phase.GAME_OVER) return;
+    if (reason === REASON_STANDOFF && seat === this.currentSeat) this.turnLog.lost_duel = true;
+    if (reason === REASON_SHOT || reason === REASON_VOLLEY) this.hit(p, Number(this.pending.damage ?? 1), source);
+    else this.damage(p, 1, source);
+    if (this.isOver()) return;
     if (continuesQueue) this.askNextInQueue();
     else this.finishRequest();
   }
 
+  /** Law of the West: the card the current player still has to play, if they can. */
+  mustPlay(): Card | null {
+    const card = this.findCard(this.players[this.currentSeat].hand, Number(this.turnLog.must_play ?? -1));
+    return card && this.phase === Phase.PLAY && this.cardBlocker(this.currentSeat, card) === "" ? card : null;
+  }
+
   private endTurn(seat: number): string {
     const p = this.players[seat];
+    const must = this.mustPlay();
+    if (must && this.extraTurnSeat !== seat) return `Law of the West: you must play the ${C.displayName(must.kind)} first.`;
+    if (this.ev(Ev.SUSANNA) && Number(this.turnLog.played ?? 0) < 3 && !this.turnLog.susanna) {
+      this.turnLog.susanna = true;
+      this.addLog(`${p.name} played fewer than 3 cards and loses 1 life point (Miss Susanna).`);
+      this.damage(p, 1, -1);
+      if (this.isOver() || !p.alive) return "";
+    }
+    if (p.ghost && p.hand.length > 0) {
+      this.toss(...p.hand.splice(0));
+      this.addLog(`${p.name} is a ghost and discards their hand.`);
+    }
     if (p.hand.length > this.handLimit(p)) {
       this.phase = Phase.DISCARD;
       const extra = this.cardsToDiscard();
@@ -1727,7 +2082,14 @@ export class GameState {
   private discard(seat: number, cardId: number): string {
     const p = this.players[seat];
     if (!this.findCard(p.hand, cardId)) return "You don't have that card.";
-    this.discardPile.push(this.takeCard(p.hand, cardId)!);
+    const card = this.takeCard(p.hand, cardId)!;
+    const looter = this.players.find((o) => o.alive && o.seat !== seat && this.is(o, Ch.GARY_LOOTER));
+    if (looter) {
+      looter.hand.push(card);
+      this.addLog(`${looter.name} picks up a card ${p.name} discards (Gary Looter).`);
+    } else this.toss(card);
+    this.turnLog.excess = true;
+    this.chooseLoad(p, 1);
     if (this.cardsToDiscard() === 0) this.nextTurn();
     return "";
   }
@@ -1737,22 +2099,22 @@ export class GameState {
     const p = this.players[seat];
     switch (type) {
       case "draw_deck":
-        if (this.abilityOf(p) === Ch.KIT_CARLSON || ![Ch.JESSE_JONES, Ch.PEDRO_RAMIREZ, Ch.PAT_BRENNAN].includes(this.abilityOf(p))) {
+        if (![Ch.JESSE_JONES, Ch.PEDRO_RAMIREZ, Ch.PAT_BRENNAN].includes(this.drawAbility(p))) {
           return "You can't draw that way.";
         }
         this.drawTurnCards(p);
         this.addLog(`${p.name} draws from the deck.`);
         break;
       case "dutch_discard": {
-        if (this.abilityOf(p) !== Ch.DUTCH_WILL) return "You can't do that.";
+        if (!this.is(p, Ch.DUTCH_WILL)) return "You can't do that.";
         const dutchCard = this.findCard(p.hand, num(action, "card_id", -1));
         if (!dutchCard || !p.dutchIds.includes(dutchCard.id)) return "Discard one of the two cards you drew.";
-        this.discardPile.push(this.takeCard(p.hand, dutchCard.id)!);
+        this.toss(this.takeCard(p.hand, dutchCard.id)!);
         p.dutchIds = [];
         break;
       }
       case "legend_kit_give": {
-        if (this.abilityOf(p) !== Ch.LEGEND_KIT_CARLSON) return "You can't do that.";
+        if (!this.is(p, Ch.LEGEND_KIT_CARLSON)) return "You can't do that.";
         const givenId = num(action, "card_id", -1);
         const receiver = num(action, "target", -1);
         if (!p.legendDrawIds.includes(givenId) || !this.findCard(p.hand, givenId)) return "Give one of the three cards you drew.";
@@ -1764,14 +2126,14 @@ export class GameState {
       }
       case "legend_jesse_look": {
         const at = num(action, "target", -1);
-        if (this.abilityOf(p) !== Ch.LEGEND_JESSE_JONES || p.jesseLook !== -1) return "You can't draw that way.";
+        if (!this.is(p, Ch.LEGEND_JESSE_JONES) || p.jesseLook !== -1) return "You can't draw that way.";
         if (!this.legendJesseTargets(p).includes(at)) return "Pick a player with cards in hand.";
         p.jesseLook = at;
         this.addLog(`${p.name} looks at ${this.players[at].name}'s hand (Jesse Jones).`);
         return "";
       }
       case "legend_jesse_take": {
-        if (this.abilityOf(p) !== Ch.LEGEND_JESSE_JONES) return "You can't draw that way.";
+        if (!this.is(p, Ch.LEGEND_JESSE_JONES)) return "You can't draw that way.";
         const owner = num(action, "target", -1);
         const cardId = num(action, "card_id", -1);
         if (!this.isValidSeat(owner) || owner !== p.jesseLook || !this.findCard(this.players[owner].hand, cardId)) {
@@ -1783,7 +2145,7 @@ export class GameState {
         break;
       }
       case "legend_kit_keep":
-        if (this.abilityOf(p) !== Ch.LEGEND_KIT_CARLSON) return "You can't do that.";
+        if (!this.is(p, Ch.LEGEND_KIT_CARLSON)) return "You can't do that.";
         p.legendDrawIds = [];
         break;
       case "vera_copy": {
@@ -1796,44 +2158,49 @@ export class GameState {
         return "";
       }
       case "draw_play": {
-        if (this.abilityOf(p) !== Ch.PAT_BRENNAN) return "You can't draw that way.";
+        if (!this.is(p, Ch.PAT_BRENNAN)) return "You can't draw that way.";
         const ownerSeat = num(action, "target", -1);
         const inPlayId = num(action, "card_id", -1);
         if (!this.isValidSeat(ownerSeat) || !this.isInPlay(this.players[ownerSeat], inPlayId)) return "That card is not in front of anyone.";
-        p.hand.push(this.takeFromPlayer(this.players[ownerSeat], inPlayId)!);
+        const taken = this.takeFromPlayer(this.players[ownerSeat], inPlayId);
+        if (this.isOver()) return "";
+        if (taken) this.takeIntoHand(p, taken);
         this.addLog(`${p.name} takes a card from ${this.players[ownerSeat].name}'s play area.`);
         break;
       }
       case "draw_discard":
-        if (this.abilityOf(p) !== Ch.PEDRO_RAMIREZ) return "You can't draw that way.";
+        if (!this.is(p, Ch.PEDRO_RAMIREZ)) return "You can't draw that way.";
         if (this.discardPile.length === 0) return "The discard pile is empty.";
         p.hand.push(this.discardPile.pop()!);
-        this.draw(p, 1);
+        this.draw(p, 1 - this.drawCut());
         this.addLog(`${p.name} draws from the discard pile.`);
         break;
       case "draw_hand": {
-        if (this.abilityOf(p) !== Ch.JESSE_JONES) return "You can't draw that way.";
+        if (!this.is(p, Ch.JESSE_JONES)) return "You can't draw that way.";
         const target = num(action, "target", -1);
         if (!this.isValidSeat(target) || target === seat || this.players[target].hand.length === 0) return "Pick a player with cards in hand.";
-        p.hand.push(this.takeRandom(this.players[target].hand)!);
-        this.draw(p, 1);
+        const stolen = this.takeFromPlayer(this.players[target], RANDOM_HAND_CARD);
+        if (this.isOver()) return "";
+        if (stolen) p.hand.push(stolen);
+        this.draw(p, 1 - this.drawCut());
         this.addLog(`${p.name} draws from ${this.players[target].name}'s hand.`);
         break;
       }
       case "kit_take": {
-        if (this.abilityOf(p) !== Ch.KIT_CARLSON) return "You can't draw that way.";
+        if (!this.is(p, Ch.KIT_CARLSON)) return "You can't draw that way.";
         const cardId = num(action, "card_id", -1);
         const index = this.kitLook.findIndex((c) => c.id === cardId);
         if (index === -1) return "That card is not one of the cards you looked at.";
         p.hand.push(this.kitLook.splice(index, 1)[0]);
         this.kitTaken += 1;
         this.addLog(`${p.name} takes a card from the top of the deck.`);
-        if (this.kitTaken < KIT_TAKE && this.kitLook.length > 0) return ""; // Kit still takes his second card.
+        if (this.kitTaken < KIT_TAKE - this.drawCut() && this.kitLook.length > 0) return ""; // Kit still takes his second card.
         this.finishKitLook();
         break;
       }
     }
-    this.finishDraw(p);
+    if (p.alive) this.finishDraw(p);
+    else this.phase = Phase.PLAY; // Henry Block shot back: the turn is over.
     return "";
   }
 
@@ -1848,14 +2215,14 @@ export class GameState {
   sidHeal(seat: number, cardIds: unknown[]): string {
     if (!this.isValidSeat(seat)) return "There is no such seat.";
     const p = this.players[seat];
-    if (this.abilityOf(p) !== Ch.SID_KETCHUM && this.abilityOf(p) !== Ch.LEGEND_SID_KETCHUM) return "Only Sid Ketchum can do that.";
+    if (!this.is(p, Ch.SID_KETCHUM) && !this.is(p, Ch.LEGEND_SID_KETCHUM)) return "Only Sid Ketchum can do that.";
     if (!p.alive) return "You are out.";
     if (p.hp >= p.maxHp) return "You are already at full health.";
     if (p.hand.length < 2) return "You need two cards in hand.";
     const ids = cardIds.map(Number);
     if (ids.length !== 2 || ids[0] === ids[1]) return "Choose two different cards.";
     for (const id of ids) if (!this.findCard(p.hand, id)) return "You don't have that card.";
-    for (const id of ids) this.discardPile.push(this.takeCard(p.hand, id)!);
+    for (const id of ids) this.toss(this.takeCard(p.hand, id)!);
     this.heal(p, 1);
     this.addLog(`${p.name} discards two cards and regains 1 health (${p.hp}/${p.maxHp}).`);
     this.continueAfterAction();
@@ -1871,16 +2238,15 @@ export class GameState {
     this.phase = Phase.RESPOND;
   }
 
-  private askEveryoneElse(reason: string, needs: string, attacker: number, suit = "", brown = false): void {
+  private askEveryoneElse(reason: string, needs: string, attacker: number, suit = "", brown: Card | null = null): void {
     this.pendingQueue = [];
-    const count = this.players.length;
-    for (let step = 1; step < count; step++) {
-      const seat = (attacker + step) % count;
+    for (let step = 1; step < this.players.length; step++) {
+      const seat = this.seatAfter(attacker, step);
       // Apache Kid is unaffected by Diamonds, except in a Duello!
       const apache = suit === "diamonds" && this.diamondShield(this.players[seat]);
       if (this.players[seat].alive && !apache) this.pendingQueue.push(seat);
     }
-    this.pending = { reason, needs, responder: -1, attacker, brown };
+    this.pending = { reason, needs, responder: -1, attacker, brown: brown ? { ...brown } : null };
     this.askNextInQueue();
   }
 
@@ -1890,7 +2256,7 @@ export class GameState {
     while (this.pendingQueue.length > 0) {
       const seat = this.pendingQueue.shift()!;
       if (!this.players[seat].alive) continue;
-      if (this.pending.brown && this.ignoresCard(this.players[seat])) continue;
+      if (this.pending.brown && this.avoids(this.players[seat], this.pending.reason === REASON_VOLLEY ? C.VOLLEY : C.STAMPEDE, this.pending.brown, Number(this.pending.attacker), false)) continue;
       let needed = 1; // A Gatling! is not a BANG! card: Slab the Killer's ability does not apply to it.
       if (str(this.pending.reason) === REASON_VOLLEY) {
         if (this.barrelSaves(this.players[seat])) {
@@ -1915,12 +2281,27 @@ export class GameState {
     }
     this.pending = {};
     this.pendingQueue = [];
+    this.suppressed = -1;
     if (this.phase !== Phase.GAME_OVER) this.phase = Phase.PLAY;
   }
 
   /** Housekeeping after every successful action. */
   continueAfterAction(): void {
     if (this.phase === Phase.GAME_OVER) return;
+    // A ghost whose Ghost card is gone leaves the game again.
+    for (const p of this.players) if (p.alive && p.ghost === "card" && !p.hasEquipment(C.GHOST)) this.vanish(p);
+    // John Pain gets the cards of a "draw!" once what it was for is over.
+    if (this.phase !== Phase.RESPOND && this.painIds.length > 0) {
+      const john = this.players.find((o) => o.alive && this.is(o, Ch.JOHN_PAIN));
+      for (const id of this.painIds) {
+        if (!john || john.hand.length >= 6) break;
+        const card = this.takeCard(this.discardPile, id);
+        if (!card) continue;
+        john.hand.push(card);
+        this.addLog(`${john.name} takes the ${this.cardLabel(card)} that was drawn (John Pain).`);
+      }
+      this.painIds = [];
+    }
     // Suzy Lafayette draws once the card she is busy with is over: a Duello! (official FAQ Q24)
     // or a shot that still needs another Mancato! from her.
     const busy = (p: PlayerState): boolean => {
@@ -1931,7 +2312,7 @@ export class GameState {
     };
     for (const p of this.players) {
       if (busy(p)) continue;
-      if (p.alive && this.abilityOf(p) === Ch.LEGEND_SUZY_LAFAYETTE && p.hand.length < 2) {
+      if (p.alive && this.is(p, Ch.LEGEND_SUZY_LAFAYETTE) && p.hand.length < 2) {
         const missing = 2 - p.hand.length;
         this.draw(p, missing);
         this.addLog(`${p.name} draws ${missing} to get back to 2 cards (Suzy Lafayette).`);
@@ -1939,7 +2320,7 @@ export class GameState {
     }
     for (const p of this.players) {
       if (busy(p)) continue;
-      if (p.alive && this.abilityOf(p) === Ch.SUZY_LAFAYETTE && p.hand.length === 0) {
+      if (p.alive && this.is(p, Ch.SUZY_LAFAYETTE) && p.hand.length === 0) {
         this.draw(p, 1);
         this.addLog(`${p.name} has no cards left and draws a card.`);
       }
@@ -1954,6 +2335,18 @@ export class GameState {
   /** `skipped`: the turn that ends was lost to Jail. */
   private nextTurn(skipped = false): void {
     const finished = this.currentSeat;
+    const last = this.players[finished];
+    if (this.legendsOn && last.alive) {
+      if (this.turnLog.excess) this.offerFeat(last, F.FEW_CARDS_MORE);
+      // A turn lost to Jail still lets you boast.
+      if (skipped && !last.legend && last.fame >= 1 && !this.turnLog.feat_done && this.yes(last, "In Jail", "Boast about a Feat before your turn ends?", "Boast", "No", true)) {
+        this.featBoast(finished);
+        const open = this.featRevealed.filter((f) => this.featTokens(f, finished) === 0);
+        const at = this.choose(last, "Boast", "Which Feat gets your Fame token?", open.map((f) => ({ label: F.nameOf(f.kind) })), 0);
+        if (this.turnLog.boast_pending) this.featBoastPlace(finished, { type: "", feat: open[at].kind });
+      }
+    }
+    if (last.ghost === "town") this.vanish(last);
     // Gold Rush: a Gold Rush card gives the player another turn right after this one.
     if (this.extraTurnSeat === finished && this.players[finished].alive) {
       this.extraTurnSeat = -1;
@@ -1965,7 +2358,7 @@ export class GameState {
     const wasExtra = this.extraActive;
     this.extraActive = false;
     // Don Bell: at the end of his turn he draws; on a Heart or a Diamond he plays an extra turn.
-    if (!wasExtra && !skipped && this.players[finished].alive && this.abilityOf(this.players[finished]) === Ch.DON_BELL) {
+    if (!wasExtra && !skipped && this.players[finished].alive && this.is(this.players[finished], Ch.DON_BELL)) {
       const flipped = this.judge(this.players[finished], DRAW_DON_BELL);
       if (flipped && this.judgmentGood(DRAW_DON_BELL, flipped)) {
         this.extraActive = true;
@@ -1974,14 +2367,42 @@ export class GameState {
         return;
       }
     }
-    this.currentSeat = this.nextAliveSeat(this.currentSeat);
-    this.startTurn();
+    if (!wasExtra && !skipped && last.alive && this.ev(Ev.VENDETTA)) {
+      const flipped = this.judge(last, DRAW_VENDETTA);
+      if (flipped && this.judgmentGood(DRAW_VENDETTA, flipped)) {
+        this.extraActive = true;
+        this.addLog(`${last.name} plays another turn (Vendetta).`);
+        this.startTurn();
+        return;
+      }
+    }
+    this.passTurn();
+  }
+
+  /** Moves on to the next player's turn, turning a new event when it comes round to the Sheriff. */
+  private passTurn(): void {
+    let at = this.currentSeat;
+    for (let step = 0; step < 4 * this.players.length; step++) {
+      at = this.seatAfter(at, this.ev(Ev.GOLD_FEVER) ? -1 : 1);
+      if (at === this.roundSeat) this.reveal("main");
+      if (this.isOver()) return;
+      const p = this.players[at];
+      if (!p.alive && !this.comesBack(p)) continue;
+      if (p.skipTurn) {
+        p.skipTurn = false;
+        this.addLog(`${p.name} skips this turn (Lady Rose of Texas).`);
+        if (p.ghost === "town") this.vanish(p);
+        continue;
+      }
+      this.currentSeat = at;
+      this.startTurn();
+      return;
+    }
   }
 
   private nextAliveSeat(seat: number): number {
-    const count = this.players.length;
-    for (let step = 1; step <= count; step++) {
-      const other = (seat + step) % count;
+    for (let step = 1; step <= this.players.length; step++) {
+      const other = this.seatAfter(seat, step);
       if (this.players[other].alive) return other;
     }
     return seat;
@@ -2002,28 +2423,45 @@ export class GameState {
     p.luzenaUsed = false;
     p.freeBang = false;
     p.freeBangUsed = false;
+    p.used = {};
     this.turnLog = { hits: [], far_bang: false, full_hit: false, feat_done: false, boast_pending: false };
     this.addLog(`Turn ${this.turnNumber}: ${p.name}'s turn.`);
+    if (this.startEffects(p)) return;
     if (this.resolveJudgments(p)) return;
-    this.beginDraw(p);
+    if (!this.isOver()) this.beginDraw(p);
   }
 
   /** Dynamite and Jail are checked at the start of the holder's turn.
    *  Returns true when the turn was passed on or the game ended. */
   private resolveJudgments(p: PlayerState): boolean {
-    const judged = [...p.equipment.filter((c) => c.kind === C.DYNAMITE), ...p.equipment.filter((c) => c.kind === C.JAIL)];
+    if (this.ev(Ev.LASSO)) return false; // Cards in play have no effect.
+    const judged = [...p.equipment.filter((c) => c.kind === C.DYNAMITE), ...[C.JAIL, C.RATTLESNAKE, C.BOMB].flatMap((k) => p.equipment.filter((c) => c.kind === k))];
     for (const card of judged) {
-      if (card.kind === C.JAIL) {
+      if (card.kind === C.RATTLESNAKE || card.kind === C.BOMB) {
+        if (card.kind === C.BOMB) this.bombTicks(p, card);
+        else {
+          const flipped = this.judge(p, C.RATTLESNAKE);
+          if (flipped && !this.judgmentGood(C.RATTLESNAKE, flipped)) {
+            this.addLog(`${p.name} is bitten by the Rattlesnake and loses 1 life point.`);
+            this.damage(p, 1, -1);
+          }
+        }
+        if (this.isOver()) return true;
+        if (!p.alive) {
+          this.nextTurn();
+          return true;
+        }
+      } else if (card.kind === C.JAIL) {
         this.takeCard(p.equipment, card.id);
         const heart = this.jailHeart(p);
         if (heart) {
-          this.discardPile.push(this.takeCard(p.hand, heart)!, card);
+          this.toss(this.takeCard(p.hand, heart)!, card);
           this.addLog(`${p.name} discards a Heart and leaves the Jail.`);
           continue;
         }
         const flipped = this.judge(p, C.JAIL);
-        this.discardPile.push(card);
-        if (flipped && flipped.suit === "hearts") this.addLog(`${p.name} escapes from Jail with a Heart!`);
+        this.toss(card);
+        if (flipped && this.judgmentGood(C.JAIL, flipped)) this.addLog(`${p.name} escapes from Jail with a Heart!`);
         else {
           this.addLog(`${p.name} is in Jail and loses the turn.`);
           this.nextTurn(true);
@@ -2033,7 +2471,7 @@ export class GameState {
         this.takeCard(p.equipment, card.id);
         const flipped = this.judge(p, C.DYNAMITE);
         if (flipped && this.isExplosive(flipped)) {
-          this.discardPile.push(card);
+          this.toss(card);
           this.addLog(`The Dynamite explodes in ${p.name}'s hand!`);
           this.damage(p, 3, p.seat);
           if (this.phase === Phase.GAME_OVER) return true;
@@ -2056,7 +2494,7 @@ export class GameState {
   /** Legends: a Heart from the hand gets you out of Jail without a "draw!". Returns its id, or null. */
   private jailHeart(p: PlayerState): number | null {
     if (!this.legendsOn) return null;
-    const hearts = p.hand.filter((c) => c.suit === "hearts");
+    const hearts = p.hand.filter((c) => this.suit(c) === "hearts");
     if (hearts.length === 0) return null;
     if (!this.humanSeats.includes(p.seat)) return hearts[0].id;
     const answer = this.flipAnswers[this.flipNext++];
@@ -2069,13 +2507,13 @@ export class GameState {
    *  Each Barrel gives one chance. Returns true when the Bang! misses. */
   private barrelSaves(p: PlayerState): boolean {
     let chances = 0;
-    if (this.abilityOf(p) === Ch.JOURDONNAIS) chances += 1;
-    if (p.hasEquipment(C.BARREL) && this.inFrontActive(p)) chances += 1;
+    if (this.is(p, Ch.JOURDONNAIS)) chances += 1;
+    if (this.works(p, C.BARREL)) chances += 1;
     let saved = false;
     for (let i = 0; i < chances; i++) {
       // A Barrel is a "draw!": Lucky Duke flips two cards and keeps the better one.
       const card = this.judge(p, C.BARREL);
-      if (card && card.suit === "hearts") {
+      if (card && this.judgmentGood(C.BARREL, card)) {
         saved = true;
         break;
       }
@@ -2087,6 +2525,29 @@ export class GameState {
   /** Flips a card for a judgment: Lucky Duke flips two and chooses one
    *  (bots take the better one). Every flipped card goes to the discard pile. Returns null if the deck is empty. */
   judge(p: PlayerState, kind: string): Card | null {
+    let chosen = this.judgeOnce(p, kind);
+    // Armed & Dangerous: a Tumbleweed makes the "draw!" start over.
+    for (let again = this.armed; again && chosen; ) {
+      again = false;
+      for (let step = 0; step < this.players.length; step++) {
+        const o = this.players[this.seatAfter(p.seat, step)];
+        const weed = o.alive && this.inFrontActive(o) ? this.findKind(o.equipment, C.TUMBLEWEED) : null;
+        if (!weed) continue;
+        const good = this.judgmentGood(kind, chosen);
+        const enemy = o.seat !== p.seat && kind !== DRAW_HELENA && pickEnemy(this, o.seat, [p.seat]) === p.seat;
+        const mine = o.seat === p.seat ? "You" : p.name;
+        if (!this.yes(o, "Tumbleweed", `${mine} flipped the ${this.cardLabel(chosen)} for ${drawFor(kind)}. Repeat the “draw!”?`, "Repeat it (1 Load)", "Leave it", o.seat === p.seat ? !good : enemy && good)) continue;
+        this.addLog(`${o.name} uses the Tumbleweed: ${p.name} must “draw!” again.`);
+        this.loseLoad(o, weed, 1);
+        chosen = this.judgeOnce(p, kind);
+        again = true;
+        break;
+      }
+    }
+    return chosen;
+  }
+
+  private judgeOnce(p: PlayerState, kind: string): Card | null {
     const flips: Card[] = [];
     const flipsNeeded = this.flipCount(p);
     for (let i = 0; i < flipsNeeded; i++) {
@@ -2107,10 +2568,11 @@ export class GameState {
       for (const line of answer.news) this.addLog(line);
       chosen = flips.find((c) => c.id === answer.id)!;
     }
+    if (this.players.some((o) => o.alive && this.is(o, Ch.JOHN_PAIN))) this.painIds.push(...flips.map((c) => c.id));
     this.draws.push({ seat: p.seat, kind, cards: clone(flips), chosen: chosen.id, good: this.judgmentGood(kind, chosen) });
     const all = flips.map((c) => `the ${this.cardLabel(c)}`).join(" and ");
     // Legend Lucky Duke: on his own turn the card he chooses is drawn; the other is discarded.
-    if (this.abilityOf(p) === Ch.LEGEND_LUCKY_DUKE && this.currentSeat === p.seat && flips.length >= 2) {
+    if (this.is(p, Ch.LEGEND_LUCKY_DUKE) && this.currentSeat === p.seat && flips.length >= 2) {
       for (const card of flips) {
         if (card.id === chosen.id) p.hand.push(card);
         else this.discardPile.push(card);
@@ -2126,56 +2588,64 @@ export class GameState {
 
   /** How many cards a player flips for a "draw!". */
   private flipCount(p: PlayerState): number {
-    const lucky = this.abilityOf(p) === Ch.LUCKY_DUKE || this.abilityOf(p) === Ch.LEGEND_LUCKY_DUKE;
-    return (lucky ? 2 : 1) + (p.hasEquipment(C.GR_HORSESHOE) ? 1 : 0);
+    const lucky = this.is(p, Ch.LUCKY_DUKE) || this.is(p, Ch.LEGEND_LUCKY_DUKE);
+    return (lucky ? 2 : 1) + (this.works(p, C.GR_HORSESHOE) ? 1 : 0);
   }
 
   /** The flipped card a bot would choose. */
   bestFlip(): number {
-    const { kind, cards } = this.flipWaiting!;
+    const { kind, cards, suggested } = this.flipWaiting!;
+    if (suggested !== undefined) return suggested;
     return (cards.find((c) => this.judgmentGood(kind, c)) ?? cards[0]).id;
   }
 
   private judgmentGood(kind: string, card: Card): boolean {
-    if (kind === C.JAIL || kind === C.BARREL || kind === JAIL_HEART) return card.suit === "hearts";
-    if (kind === DRAW_DON_BELL) return card.suit === "hearts" || card.suit === "diamonds";
+    const suit = this.suit(card);
+    if (kind === C.JAIL || kind === C.BARREL || kind === JAIL_HEART || kind === DRAW_VENDETTA) return suit === "hearts";
+    if ([DRAW_DON_BELL, DRAW_HELENA, DRAW_JULIE, C.BOMB].includes(kind)) return suit === "hearts" || suit === "diamonds";
+    if (kind === DRAW_COLORADO) return suit === "spades";
+    if (kind === C.RATTLESNAKE || kind === DRAW_TEREN) return suit !== "spades";
     if (kind === DRAW_JOURDONNAIS) return (card.rank ?? 0) >= 11 || card.rank === 1;
     return !this.isExplosive(card);
   }
 
   private isExplosive(card: Card): boolean {
     const rank = card.rank ?? 0;
-    return card.suit === "spades" && rank >= 2 && rank <= 9;
+    return this.suit(card) === "spades" && rank >= 2 && rank <= 9;
   }
 
   /** Draws the cards that start a turn, or waits for a choice where a character has one. */
   beginDraw(p: PlayerState): void {
-    if (p.character === Ch.VERA_CUSTER && p.copied === "" && this.veraTargets(p).length > 0) {
+    if (this.is(p, Ch.VERA_CUSTER) && p.copied === "" && this.veraTargets(p).length > 0) {
       this.phase = Phase.DRAW;
       return;
     }
-    switch (this.abilityOf(p)) {
+    if (this.beforeDraw(p)) return;
+    switch (this.drawAbility(p)) {
       case Ch.KIT_CARLSON:
         this.lookAtTop(KIT_LOOK);
         this.kitTaken = 0;
-        if (this.kitLook.length > 0) this.phase = Phase.DRAW;
-        else this.finishDraw(p);
+        if (this.kitLook.length > 0 && this.drawCut() < KIT_TAKE) this.phase = Phase.DRAW;
+        else {
+          this.finishKitLook();
+          this.finishDraw(p);
+        }
         break;
       case Ch.LEGEND_JESSE_JONES:
         if (this.legendJesseTargets(p).length === 0) {
-          this.draw(p, 2);
+          this.draw(p, 2 - this.drawCut());
           this.finishDraw(p);
         } else this.phase = Phase.DRAW;
         break;
       case Ch.LEGEND_KIT_CARLSON: {
         const before = p.hand.length;
-        this.draw(p, 3);
+        this.draw(p, 3 - this.drawCut());
         p.legendDrawIds = p.hand.slice(before).map((c) => c.id);
         this.phase = Phase.DRAW;
         break;
       }
       case Ch.LEGEND_PEDRO_RAMIREZ:
-        this.draw(p, 2);
+        this.draw(p, 2 - this.drawCut());
         if (this.discardPile.length > 0) {
           p.hand.push(this.discardPile.pop()!);
           this.addLog(`${p.name} also takes the top card of the discard pile (Pedro Ramirez).`);
@@ -2205,10 +2675,11 @@ export class GameState {
         break;
       case Ch.DUTCH_WILL: {
         const before = p.hand.length;
-        this.draw(p, 2);
+        this.draw(p, 2 - this.drawCut());
         p.dutchIds = p.hand.slice(before).map((c) => c.id);
         this.gainGold(p, 1);
-        this.phase = Phase.DRAW;
+        if (p.dutchIds.length < 2) this.finishDraw(p); // With one card there is nothing to choose between.
+        else this.phase = Phase.DRAW;
         break;
       }
       default:
@@ -2217,26 +2688,33 @@ export class GameState {
     }
   }
 
-  /** The end of phase 1: a Pickaxe adds a card however the player drew. */
-  private finishDraw(p: PlayerState): void {
-    if (p.hasEquipment(C.GR_PICKAXE)) this.draw(p, 1);
+  /** The end of phase 1: a Pickaxe adds a card however the player drew. `skipped`: they gave up drawing. */
+  private finishDraw(p: PlayerState, skipped = false): void {
+    if (!skipped) {
+      const extra =
+        (this.works(p, C.GR_PICKAXE) ? 1 : 0) + (this.ev(Ev.TRAIN_ARRIVAL) ? 1 : 0) + (p.ghost === "town" ? 1 : 0) +
+        (this.is(p, Ch.TUCO_FRANZISKANER) && ![...p.equipment, ...(p.weapon ? [p.weapon] : [])].some((c) => this.isBlue(c.kind) && !C.isGold(c.kind)) ? 2 : 0);
+      this.draw(p, extra);
+    }
     p.jesseLook = -1;
     this.phase = Phase.PLAY;
+    this.afterDraw(p);
   }
 
   /** The usual draw of 2 cards, with the characters that draw differently. */
   drawTurnCards(p: PlayerState): void {
-    const ability = this.abilityOf(p);
+    const ability = this.drawAbility(p);
+    const cut = this.drawCut();
     if (ability === Ch.BILL_NOFACE) {
-      this.draw(p, 1 + (p.maxHp - p.hp)); // One card, plus one for each injury.
+      this.draw(p, 1 + (p.ghost ? 0 : p.maxHp - p.hp) - cut); // One card, plus one for each injury.
       return;
     }
     if (ability === Ch.PIXIE_PETE) {
-      this.draw(p, 3);
+      this.draw(p, 3 - cut);
       return;
     }
-    if (ability !== Ch.BLACK_JACK) {
-      this.draw(p, CARDS_PER_TURN);
+    if (ability !== Ch.BLACK_JACK || cut > 0) {
+      this.draw(p, CARDS_PER_TURN - cut);
       return;
     }
     this.draw(p, 1);
@@ -2245,7 +2723,7 @@ export class GameState {
     if (p.hand.length > before) {
       const second = p.hand[p.hand.length - 1];
       this.addLog(`${p.name} shows the ${this.cardLabel(second)}.`);
-      if (second.suit === "hearts" || second.suit === "diamonds") {
+      if (this.suit(second) === "hearts" || this.suit(second) === "diamonds") {
         this.draw(p, 1);
         this.addLog(`${p.name} draws one more card.`);
       }
@@ -2265,15 +2743,20 @@ export class GameState {
   // ===========================================================================
 
   heal(p: PlayerState, amount: number): void {
+    if (p.ghost) return;
     const before = p.hp;
     p.hp = Math.min(p.hp + amount, p.maxHp);
     // Legend Sid Ketchum: once during his turn, gaining a life point allows a free BANG!.
-    if (p.hp > before && this.abilityOf(p) === Ch.LEGEND_SID_KETCHUM && this.currentSeat === p.seat && !p.freeBangUsed) {
+    if (p.hp > before && this.is(p, Ch.LEGEND_SID_KETCHUM) && this.currentSeat === p.seat && !p.freeBangUsed) {
       p.freeBang = true;
     }
   }
 
-  damage(p: PlayerState, amount: number, source: number): void {
+  /** `chosen`: they gave the life point up themselves (nobody can save them from it). */
+  damage(p: PlayerState, amount: number, source: number, chosen = false): void {
+    if (p.ghost || !p.alive) return; // A ghost has no life points to lose.
+    if (!chosen) amount = this.savedFrom(p, amount);
+    if (amount <= 0) return;
     if (this.isValidSeat(source) && source === this.currentSeat && source !== p.seat) {
       const hits: number[] = this.turnLog.hits ?? [];
       if (!hits.includes(p.seat)) hits.push(p.seat);
@@ -2281,24 +2764,24 @@ export class GameState {
     }
     p.hp -= amount;
     if (this.goldRush && this.isValidSeat(source) && source !== p.seat) this.gainGold(this.players[source], amount);
-    if (this.goldRush && this.abilityOf(p) === Ch.SIMEON_PICOS) this.gainGold(p, amount);
+    if (this.goldRush && this.is(p, Ch.SIMEON_PICOS)) this.gainGold(p, amount);
 
     // Gold Rush: a Rucksack is used when the last life point is about to go.
-    while (this.goldRush && p.hp <= 0 && p.hasEquipment(C.GR_RUCKSACK) && p.gold >= 2) {
+    while (this.goldRush && p.hp <= 0 && this.works(p, C.GR_RUCKSACK) && p.gold >= 2) {
       this.payGold(p, 2);
       p.hp = Math.min(p.hp + 1, p.maxHp);
       this.addLog(`${p.name} pays 2 gold nuggets to regain 1 health (Rucksack).`);
     }
 
     // A Birra in hand is drunk automatically to survive, unless only two remain.
-    while (p.hp <= 0 && this.aliveCount() > 2) {
+    while (p.hp <= 0 && this.aliveCount() > 2 && !this.ev(Ev.REVEREND)) {
       const tonic = this.findKind(p.hand, C.TONIC);
       if (!tonic) break;
-      this.discardPile.push(this.takeCard(p.hand, tonic.id)!);
+      this.toss(this.takeCard(p.hand, tonic.id)!);
       p.hp = Math.min(p.hp + this.beerAmount(p), p.maxHp);
       this.addLog(`${p.name} gulps a Birra to stay on their feet!`);
-      this.beerPlayed();
-      if (this.abilityOf(p) === Ch.MOLLY_STARK && this.currentSeat !== p.seat) {
+      this.beerPlayed(p);
+      if (this.is(p, Ch.MOLLY_STARK) && this.currentSeat !== p.seat) {
         this.draw(p, 1);
         this.addLog(`${p.name} draws a card (Molly Stark).`);
       }
@@ -2306,9 +2789,9 @@ export class GameState {
 
     // Sid Ketchum may discard 2 cards to regain a life point at any time, also to survive.
     // The cards he values least go first, as with the Birra above.
-    while (p.hp <= 0 && (this.abilityOf(p) === Ch.SID_KETCHUM || this.abilityOf(p) === Ch.LEGEND_SID_KETCHUM) && p.hand.length >= 2) {
+    while (p.hp <= 0 && (this.is(p, Ch.SID_KETCHUM) || this.is(p, Ch.LEGEND_SID_KETCHUM)) && p.hand.length >= 2) {
       const order = [...p.hand].sort((a, b) => sidKeep(a.kind) - sidKeep(b.kind));
-      for (const card of order.slice(0, 2)) this.discardPile.push(this.takeCard(p.hand, card.id)!);
+      for (const card of order.slice(0, 2)) this.toss(this.takeCard(p.hand, card.id)!);
       p.hp = Math.min(p.hp + 1, p.maxHp);
       this.addLog(`${p.name} discards two cards to stay on their feet (Sid Ketchum).`);
     }
@@ -2324,25 +2807,33 @@ export class GameState {
       this.addLog(`${p.name} is back with 4 life points, no longer a Legend (Vulture Sam).`);
       return;
     }
+    if (p.hp <= 0 && this.is(p, Ch.TEREN_KILL)) {
+      const flipped = this.judge(p, DRAW_TEREN);
+      if (flipped && this.judgmentGood(DRAW_TEREN, flipped)) {
+        p.hp = 1;
+        this.draw(p, 1);
+        this.addLog(`${p.name} stays at 1 life point and draws a card (Teren Kill).`);
+      }
+    }
     if (p.hp <= 0) {
       this.eliminate(p, source);
       return;
     }
 
     // Gold Rush: Lucky Charm and Boots apply to every life point lost, except the last one.
-    if (this.goldRush && p.hasEquipment(C.GR_LUCKY_CHARM)) this.gainGold(p, amount);
-    if (this.goldRush && p.hasEquipment(C.GR_BOOTS)) this.draw(p, amount);
+    if (this.goldRush && this.works(p, C.GR_LUCKY_CHARM)) this.gainGold(p, amount);
+    if (this.goldRush && this.works(p, C.GR_BOOTS)) this.draw(p, amount);
 
-    if (this.abilityOf(p) === Ch.LEGEND_BART_CASSIDY) {
+    if (this.is(p, Ch.LEGEND_BART_CASSIDY)) {
       this.draw(p, 2);
       this.addLog(`${p.name} draws 2 cards after being hit (Bart Cassidy).`);
     }
-    if (this.abilityOf(p) === Ch.BART_CASSIDY) {
+    if (this.is(p, Ch.BART_CASSIDY)) {
       this.draw(p, amount);
       this.addLog(`${p.name} draws ${amount} card${amount === 1 ? "" : "s"} from losing health.`);
     }
     // Legend El Gringo: a card hit draws 1 card from the hitter's hand and the card that hit him.
-    if (this.abilityOf(p) === Ch.LEGEND_EL_GRINGO && this.isValidSeat(source) && source !== p.seat) {
+    if (this.is(p, Ch.LEGEND_EL_GRINGO) && this.isValidSeat(source) && source !== p.seat) {
       const hitter = this.players[source];
       if (hitter.hand.length > 0) p.hand.push(this.takeRandom(hitter.hand)!);
       if (!this.hitByFeat && this.lastPlayedCard) {
@@ -2351,7 +2842,7 @@ export class GameState {
       }
       this.addLog(`${p.name} draws from ${hitter.name} (El Gringo).`);
     }
-    if (this.abilityOf(p) === Ch.EL_GRINGO && this.isValidSeat(source) && source !== p.seat) {
+    if (this.is(p, Ch.EL_GRINGO) && this.isValidSeat(source) && source !== p.seat) {
       const thiefTarget = this.players[source];
       for (let i = 0; i < amount; i++) {
         if (thiefTarget.hand.length === 0) break;
@@ -2359,11 +2850,23 @@ export class GameState {
         this.addLog(`${p.name} takes a card from ${thiefTarget.name}.`);
       }
     }
+    if (!this.isValidSeat(source) || source === p.seat || !this.players[source].alive) return;
+    if (this.armedWith(this.players[source])?.kind === C.SHOTGUN && source === this.currentSeat && p.hand.length > 0) {
+      this.addLog(`${p.name} must discard a card (Shotgun).`);
+      this.discardOne(p, "Shotgun");
+    }
+    if (this.is(p, Ch.JULIE_CUTTER)) {
+      const flipped = this.judge(p, DRAW_JULIE);
+      if (flipped && this.judgmentGood(DRAW_JULIE, flipped)) this.quickShot(p.seat, source, "Julie Cutter");
+    }
   }
 
   eliminate(p: PlayerState, killer: number): void {
     p.alive = false;
     p.hp = 0;
+    p.revealed = true;
+    p.load = 0;
+    if (this.firstOut === -1) this.firstOut = p.seat;
     // Gold Rush: whoever eliminates a Wanted player draws 2 cards and takes 1 nugget.
     if (p.hasEquipment(C.GR_WANTED) && this.isValidSeat(killer) && killer !== p.seat && this.players[killer].alive) {
       this.draw(this.players[killer], 2);
@@ -2373,22 +2876,22 @@ export class GameState {
     this.collectCardsOf(p);
     this.addLog(`${p.name} is out! They were a ${R.displayName(p.role)}.`);
 
-    if (!this.threePlayer && this.checkGameOver()) return;
+    if (this.freeForAll() ? this.checkLastStanding() : !this.threePlayer && this.checkGameOver()) return;
 
     for (const other of this.players) {
       if (other.alive && other.seat !== p.seat) {
-        if (this.abilityOf(other) === Ch.GREG_DIGGER) {
+        if (this.is(other, Ch.GREG_DIGGER)) {
           this.heal(other, 2);
           this.addLog(`${other.name} regains 2 health (Greg Digger).`);
         }
-        if (this.abilityOf(other) === Ch.HERB_HUNTER) {
+        if (this.is(other, Ch.HERB_HUNTER)) {
           this.draw(other, 2);
           this.addLog(`${other.name} draws 2 extra cards (Herb Hunter).`);
         }
       }
     }
 
-    if (this.threePlayer) {
+    if (this.threePlayer && !this.freeForAll()) {
       this.threePlayerEliminate(p, killer);
       return;
     }
@@ -2414,15 +2917,19 @@ export class GameState {
     }
     // Vera Custer may have copied Vulture Sam: then they take turns, the next one clockwise first.
     const count = this.players.length;
+    const place = (o: PlayerState) => this.order.indexOf(o.seat);
     const vultures = this.players
-      .filter((o) => o.alive && o.seat !== p.seat && this.abilityOf(o) === Ch.VULTURE_SAM)
-      .sort((a, b) => ((a.seat - p.seat + count) % count) - ((b.seat - p.seat + count) % count));
+      .filter((o) => o.alive && o.seat !== p.seat && this.is(o, Ch.VULTURE_SAM))
+      .sort((a, b) => ((place(a) - place(p) + count) % count) - ((place(b) - place(p) + count) % count));
     if (vultures.length === 0) {
       this.discardEverything(p);
       return;
     }
     const spoils = [...p.equipment, ...(p.weapon ? [p.weapon] : []), ...p.hand];
-    spoils.forEach((card, i) => vultures[i % vultures.length].hand.push(card));
+    spoils.forEach((card, i) => {
+      delete card.load;
+      vultures[i % vultures.length].hand.push(card);
+    });
     p.hand = [];
     p.equipment = [];
     p.weapon = null;
@@ -2440,7 +2947,7 @@ export class GameState {
         return;
       }
     }
-    if (this.aliveCount() === 1) this.finishThreePlayer(this.players[this.aliveSeats()[0]].role);
+    if (this.standingCount() === 1) this.finishThreePlayer(this.players.find((o) => o.alive && !o.ghost)!.role);
   }
 
   private finishThreePlayer(role: string): void {
@@ -2451,12 +2958,24 @@ export class GameState {
     this.addLog(`Game over: ${R.winText(this.winners)}!`);
   }
 
+  /** Wild West Show: the game goes on until one player is left. */
+  private checkLastStanding(): boolean {
+    const left = this.players.filter((p) => p.alive && !p.ghost);
+    if (left.length > 1) return false;
+    this.winners = `seat:${left[0]?.seat ?? -1}`;
+    this.phase = Phase.GAME_OVER;
+    this.pending = {};
+    this.pendingQueue = [];
+    this.addLog(`Game over: ${left[0] ? `${left[0].name} is the last one in play and wins` : "nobody is left"}!`);
+    return true;
+  }
+
   private checkGameOver(): boolean {
     let wardenAlive = false;
     let outlawsAlive = 0;
     let drifterAlive = false;
     for (const p of this.players) {
-      if (!p.alive) continue;
+      if (!p.alive || p.ghost) continue;
       if (p.role === R.WARDEN) wardenAlive = true;
       else if (p.role === R.BANDIT) outlawsAlive += 1;
       else if (p.role === R.DRIFTER) {
@@ -2465,7 +2984,7 @@ export class GameState {
       }
     }
     if (!wardenAlive) {
-      this.winners = drifterAlive && this.aliveCount() === 1 ? R.TEAM_DRIFTER : R.TEAM_BANDITS;
+      this.winners = drifterAlive && this.standingCount() === 1 ? R.TEAM_DRIFTER : R.TEAM_BANDITS;
     } else if (outlawsAlive === 0) {
       this.winners = R.TEAM_LAW;
     } else return false;
@@ -2482,6 +3001,10 @@ export class GameState {
 
   draw(p: PlayerState, count: number): void {
     for (let i = 0; i < count; i++) {
+      if (this.turnLog.mine_draw && this.discardPile.length > 0) {
+        p.hand.push(this.discardPile.pop()!); // The Abandoned Mine.
+        continue;
+      }
       if (this.deck.length === 0) this.reshuffleDiscards();
       if (this.deck.length === 0) return;
       p.hand.push(this.deck.pop()!);
@@ -2503,16 +3026,30 @@ export class GameState {
     this.addLog("The discard pile is shuffled into a new deck.");
   }
 
+  /** Cards leaving someone's hand or play. With the Abandoned Mine, the player who drew from the
+   *  discard pile puts the cards of phase 3 face down on the deck. (Only those: a Diligenza that
+   *  went back on the deck as it was played would draw itself, over and over.) */
+  private toss(...cards: Card[]): void {
+    for (const card of cards) delete card.load;
+    if (this.turnLog.mine && this.phase === Phase.DISCARD) this.deck.push(...cards);
+    else this.discardPile.push(...cards);
+  }
+
   private discardEverything(p: PlayerState): void {
-    this.discardPile.push(...p.hand, ...p.equipment);
-    if (p.weapon) this.discardPile.push(p.weapon);
+    this.toss(...p.hand, ...p.equipment);
+    if (p.weapon) this.toss(p.weapon);
     p.hand = [];
     p.equipment = [];
     p.weapon = null;
   }
 
   /** Removes a card from a victim: a specific card in play, or a random hand card. */
-  private takeFromPlayer(victim: PlayerState, cardId: number): Card | null {
+  private takeFromPlayer(victim: PlayerState, cardId: number, by = this.currentSeat): Card | null {
+    // Henry Block shoots at whoever draws or discards one of his cards, before they get it.
+    if (by !== victim.seat && this.is(victim, Ch.HENRY_BLOCK) && victim.alive) {
+      this.quickShot(victim.seat, by, "Henry Block");
+      if (this.isOver() || !this.players[by].alive) return null;
+    }
     if (cardId === RANDOM_HAND_CARD) return this.takeRandom(victim.hand);
     if (victim.weapon && victim.weapon.id === cardId) {
       const weapon = victim.weapon;
@@ -2522,9 +3059,15 @@ export class GameState {
     return this.takeCard(victim.equipment, cardId);
   }
 
+  private takeIntoHand(p: PlayerState, card: Card): void {
+    delete card.load;
+    if (C.isWeapon(card.kind) && p.seat === this.currentSeat) this.turnLog.weapon = true;
+    p.hand.push(card);
+  }
+
   /** Apache Kid, and anyone with a Calumet, are unaffected by Diamonds played by the others. */
   diamondShield(p: PlayerState): boolean {
-    return this.abilityOf(p) === Ch.APACHE_KID || p.hasEquipment(C.GR_CALUMET);
+    return this.is(p, Ch.APACHE_KID) || this.works(p, C.GR_CALUMET);
   }
 
   private isInPlay(p: PlayerState, cardId: number): boolean {
@@ -2578,12 +3121,20 @@ export class GameState {
   }
 
   /** Madam Yto draws a card each time any Birra is played. */
-  private beerPlayed(): void {
+  private beerPlayed(by: PlayerState): void {
     for (const p of this.players) {
-      if (p.alive && this.abilityOf(p) === Ch.MADAM_YTO) {
+      if (p.alive && this.is(p, Ch.MADAM_YTO)) {
         this.draw(p, 1);
         this.addLog(`${p.name} draws a card (Madam Yto).`);
       }
+    }
+    for (const p of this.players) {
+      if (!p.alive || p.ghost || p.seat === by.seat || p.hp >= p.maxHp || p.hand.length === 0 || !this.is(p, Ch.LEMONADE_JIM)) continue;
+      const card = this.chooseCard(p, "Lemonade Jim", `${by.name} drinks a Birra. Discard a card to regain 1 life point?`, p.hand, worstIndex(p.hand), "No");
+      if (!card) continue;
+      this.toss(this.takeCard(p.hand, card.id)!);
+      this.heal(p, 1);
+      this.addLog(`${p.name} discards a card and regains 1 life point (Lemonade Jim).`);
     }
   }
 
@@ -2593,7 +3144,7 @@ export class GameState {
   }
 
   private luzenaDiscount(p: PlayerState, card: Card): boolean {
-    return this.abilityOf(p) === Ch.PRETTY_LUZENA && !p.luzenaUsed && C.cost(card.kind) > 0;
+    return this.is(p, Ch.PRETTY_LUZENA) && !p.luzenaUsed && C.cost(card.kind) > 0;
   }
 
   private grCheck(seat: number, kind: string, target: number, _targetCard: number, mode: string): string {
@@ -2659,10 +3210,11 @@ export class GameState {
         } else if (mode === "bang") this.bang(seat, target);
         else if (mode === "panic") {
           if (targetCard === RANDOM_HAND_CARD) {
-            if (this.players[target].hand.length > 0) p.hand.push(this.takeRandom(this.players[target].hand)!);
+            const stolen = this.players[target].hand.length > 0 ? this.takeFromPlayer(this.players[target], RANDOM_HAND_CARD) : null;
+            if (stolen) p.hand.push(stolen);
           } else {
             const taken = this.takeFromPlayer(this.players[target], targetCard);
-            if (taken) p.hand.push(taken);
+            if (taken) this.takeIntoHand(p, taken);
           }
         }
         break;
@@ -2671,7 +3223,7 @@ export class GameState {
         else if (mode === "duel") this.ask(REASON_STANDOFF, C.SHOT, target, seat, { opponent: seat });
         else if (mode === "catbalou") {
           const forced = this.takeFromPlayer(this.players[target], targetCard);
-          if (forced) this.discardPile.push(forced);
+          if (forced) this.toss(forced);
         }
         break;
       case C.GR_CORSA: // The turn ends at once: see goldAction.
@@ -2679,6 +3231,18 @@ export class GameState {
         this.extraTurnSeat = seat;
         this.addLog(`${p.name} regains all life points and will play another turn (Gold Rush).`);
         break;
+      case C.GR_RHUM: {
+        const flips: Card[] = [];
+        for (let i = 0; i < 3 + this.flipCount(p); i++) {
+          const card = this.flip();
+          if (card) flips.push(card);
+        }
+        this.discardPile.push(...flips);
+        const suits = new Set(flips.map((c) => this.suit(c))).size;
+        this.heal(p, suits);
+        this.addLog(`${p.name} flips ${flips.map((c) => `the ${this.cardLabel(c)}`).join(", ")}: ${suits} suit${suits === 1 ? "" : "s"} (Rhum), ${p.hp}/${p.maxHp}.`);
+        break;
+      }
       case C.GR_UNION_PACIFIC:
         this.draw(p, 4);
         this.addLog(`${p.name} draws 4 cards (Union Pacific).`);
@@ -2722,7 +3286,7 @@ export class GameState {
 
   /** Whether a Gold Pan or Raddie Snake's own ability can still turn a nugget into a card. */
   private canPan(p: PlayerState): boolean {
-    return p.gold >= 1 && ((p.hasEquipment(C.GR_GOLD_PAN) && p.panUses < 2) || (this.abilityOf(p) === Ch.RADDIE_SNAKE && p.raddieUses < 2));
+    return p.gold >= 1 && ((this.works(p, C.GR_GOLD_PAN) && p.panUses < 2) || (this.is(p, Ch.RADDIE_SNAKE) && p.raddieUses < 2));
   }
 
   private goldAction(seat: number, type: string, a: Action): string {
@@ -2764,31 +3328,32 @@ export class GameState {
       case "gr_beer_gold": {
         const beer = this.findCard(p.hand, num(a, "card_id", -1));
         if (!beer || beer.kind !== C.TONIC) return "You need a Birra in hand.";
-        this.discardPile.push(this.takeCard(p.hand, beer.id)!);
+        if (this.ev(Ev.REVEREND)) return "The Reverend: nobody can play a Birra.";
+        this.toss(this.takeCard(p.hand, beer.id)!);
         this.gainGold(p, 1);
         this.addLog(`${p.name} plays a Birra for a gold nugget.`);
-        this.beerPlayed();
+        this.beerPlayed(p);
         return "";
       }
       case "gr_draw_gold":
-        if (!(p.hasEquipment(C.GR_GOLD_PAN) || this.abilityOf(p) === Ch.RADDIE_SNAKE)) return "You have no Gold Pan, and you are not Raddie Snake.";
+        if (!(this.works(p, C.GR_GOLD_PAN) || this.is(p, Ch.RADDIE_SNAKE))) return "You have no Gold Pan, and you are not Raddie Snake.";
         if (!this.canPan(p)) return p.gold < 1 ? "You need a gold nugget." : "You have used that twice this turn already.";
         this.payGold(p, 1);
         // Raddie Snake with a Gold Pan has both: twice each.
-        if (p.hasEquipment(C.GR_GOLD_PAN) && p.panUses < 2) p.panUses += 1;
+        if (this.works(p, C.GR_GOLD_PAN) && p.panUses < 2) p.panUses += 1;
         else p.raddieUses += 1;
         this.draw(p, 1);
         this.addLog(`${p.name} pays a gold nugget to draw a card.`);
         return "";
       case "gr_rucksack":
-        if (!p.hasEquipment(C.GR_RUCKSACK) || p.gold < 2 || p.hp >= p.maxHp) return "The Rucksack can't help now.";
+        if (!this.works(p, C.GR_RUCKSACK) || p.gold < 2 || p.hp >= p.maxHp) return "The Rucksack can't help now.";
         this.payGold(p, 2);
         this.heal(p, 1);
         this.addLog(`${p.name} pays 2 gold nuggets to regain 1 life point (Rucksack).`);
         return "";
       case "gr_jacky": {
         const shotAt = num(a, "target", -1);
-        if (this.abilityOf(p) !== Ch.JACKY_MURIETA || p.gold < 2) return "Jacky Murieta needs 2 gold nuggets.";
+        if (!this.is(p, Ch.JACKY_MURIETA) || p.gold < 2) return "Jacky Murieta needs 2 gold nuggets.";
         if (!this.isValidSeat(shotAt) || shotAt === seat || !this.players[shotAt].alive || this.distance(seat, shotAt) > this.weaponRange(seat)) {
           return "Pick a player in range.";
         }
@@ -2799,7 +3364,7 @@ export class GameState {
         return "";
       }
       case "gr_josh": {
-        if (this.abilityOf(p) !== Ch.JOSH_MCCLOUD || p.gold < 2) return "Josh McCloud needs 2 gold nuggets.";
+        if (!this.is(p, Ch.JOSH_MCCLOUD) || p.gold < 2) return "Josh McCloud needs 2 gold nuggets.";
         if (this.equipDeck.length === 0) return "There is no equipment left in the deck.";
         this.payGold(p, 2);
         const drawn = this.equipDeck.pop()!;
@@ -2860,6 +3425,9 @@ export class GameState {
       case C.GR_WANTED:
         for (const o of others) if (ok(o.seat, "")) out.push({ target: o.seat, text: ` on ${o.name}` });
         break;
+      case C.GR_RHUM:
+        out.push({ text: ": 4 “draw!”s, 1 health for each different suit" });
+        break;
       case C.GR_UNION_PACIFIC:
         out.push({ text: ": draw 4" });
         break;
@@ -2896,21 +3464,21 @@ export class GameState {
       }
     }
     const beer = p.hand.find((c) => c.kind === C.TONIC);
-    if (beer) actions.push({ type: "gr_beer_gold", card_id: beer.id, label: "Play a Birra for a gold nugget" });
+    if (beer && !this.ev(Ev.REVEREND)) actions.push({ type: "gr_beer_gold", card_id: beer.id, label: "Play a Birra for a gold nugget" });
     if (this.canPan(p)) {
       actions.push({ type: "gr_draw_gold", label: "Pay a gold nugget: draw a card" });
     }
-    if (p.hasEquipment(C.GR_RUCKSACK) && p.gold >= 2 && p.hp < p.maxHp) {
+    if (this.works(p, C.GR_RUCKSACK) && p.gold >= 2 && p.hp < p.maxHp) {
       actions.push({ type: "gr_rucksack", label: "Rucksack: pay 2 nuggets, regain 1 health" });
     }
-    if (this.abilityOf(p) === Ch.JACKY_MURIETA && p.gold >= 2) {
+    if (this.is(p, Ch.JACKY_MURIETA) && p.gold >= 2) {
       for (const other of this.players) {
         if (other.seat !== seat && other.alive && this.distance(seat, other.seat) <= this.weaponRange(seat)) {
           actions.push({ type: "gr_jacky", target: other.seat, label: `Jacky: an extra BANG! at ${other.name} (2 nuggets)` });
         }
       }
     }
-    if (this.abilityOf(p) === Ch.JOSH_MCCLOUD && p.gold >= 2 && this.equipDeck.length > 0) {
+    if (this.is(p, Ch.JOSH_MCCLOUD) && p.gold >= 2 && this.equipDeck.length > 0) {
       actions.push({ type: "gr_josh", label: "Josh: draw the top equipment (2 nuggets)" });
     }
     return actions;
@@ -2959,7 +3527,20 @@ export class GameState {
       case F.WILHELM:
       case F.OLD_WEST_GANG:
       case F.QUICK_DEATH:
+      case F.SCRUGS_BALLAD:
+      case F.WOUNDED_PRIDE:
         out.push({});
+        break;
+      case F.OREGON_TRAIL:
+      case F.FEW_CARDS_MORE:
+        if (this.turnLog.offer === kind) out.push({}); // Done as you draw, or as your turn ends: see offerFeat.
+        break;
+      case F.FIFTY_GUNS:
+        if (this.turnLog.weapon) out.push({});
+        for (const c of [...p.hand, ...(p.weapon ? [p.weapon] : [])]) if (C.isWeapon(c.kind)) out.push({ card_ids: [c.id] });
+        break;
+      case F.GOOD_COMPANY:
+        for (const c of p.hand) if ((this.turnLog.kinds ?? []).includes(c.kind)) out.push({ card_ids: [c.id] });
         break;
       case F.THREE_FIFTEEN:
         for (const other of this.players) if (other.seat !== seat && other.alive) out.push({ draw_target: other.seat });
@@ -2978,7 +3559,7 @@ export class GameState {
       case F.THOUSAND_WAYS:
         for (const a of p.hand) {
           for (const b of p.hand) {
-            if (a.id !== b.id && a.kind === C.DODGE && str(a.suit) !== "" && a.suit === b.suit) out.push({ card_ids: [a.id, b.id] });
+            if (a.id !== b.id && a.kind === C.DODGE && this.suit(a) !== "" && this.suit(a) === this.suit(b)) out.push({ card_ids: [a.id, b.id] });
           }
         }
         break;
@@ -3004,8 +3585,14 @@ export class GameState {
       case F.QUICK_DEATH:
         if (!this.turnLog.full_hit) return "Hit another player at full life with a BANG! first.";
         break;
+      case F.SCRUGS_BALLAD:
+        if (!this.turnLog.lost_duel) return "Lose a Duello! this turn first.";
+        break;
+      case F.WOUNDED_PRIDE:
+        if (!this.turnLog.wounded_pride) return "One of your BANG! cards must miss first.";
+        break;
       case F.MAN_NO_NAME:
-        if (p.hp <= 1) return "You need more than one life point for that.";
+        if (p.hp <= 1 || p.ghost) return "You need more than one life point for that.";
         break;
     }
     return "";
@@ -3016,35 +3603,44 @@ export class GameState {
     const ids: number[] = Array.isArray(a.card_ids) ? a.card_ids.map(Number) : [];
     switch (kind) {
       case F.BORDERLANDS:
-        this.discardPile.push(...p.hand);
+        this.toss(...p.hand);
         p.hand = [];
         this.addLog(`${p.name} discards their whole hand (Borderlands).`);
         break;
       case F.BOTTLENECK:
-        this.discardPile.push(this.takeCard(p.hand, ids[0])!);
+        this.toss(this.takeCard(p.hand, ids[0])!);
         this.addLog(`${p.name} discards a Birra (Bottleneck).`);
         break;
       case F.CHUCK_A_LUCK:
-        this.discardPile.push(this.takeCard(p.hand, ids[0])!);
+        this.toss(this.takeCard(p.hand, ids[0])!);
         this.addLog(`${p.name} discards a BANG! card (The Chuck-a-Luck).`);
+        break;
+      case F.GOOD_COMPANY:
+        this.addLog(`${p.name} discards another ${C.displayName(this.findCard(p.hand, ids[0])!.kind)} (Good Company).`);
+        this.toss(this.takeCard(p.hand, ids[0])!);
+        break;
+      case F.FIFTY_GUNS:
+        if (ids.length === 0) break; // They took a weapon this turn.
+        this.toss(this.findCard(p.hand, ids[0]) ? this.takeCard(p.hand, ids[0])! : this.takeFromPlayer(p, ids[0], seat)!);
+        this.addLog(`${p.name} discards a weapon (Fifty Guns).`);
         break;
       case F.LAST_HERO: {
         const id = ids[0];
         if (p.weapon && p.weapon.id === id) {
-          this.discardPile.push(p.weapon);
+          this.toss(p.weapon);
           p.weapon = null;
-        } else this.discardPile.push(this.takeCard(p.equipment, id)!);
+        } else this.toss(this.takeCard(p.equipment, id)!);
         this.addLog(`${p.name} discards a blue card in play (The Last Hero).`);
         break;
       }
       case F.MAN_NO_NAME:
         this.addLog(`${p.name} loses 1 health (The Man with No Name).`);
-        this.damage(p, 1, -1);
+        this.damage(p, 1, -1, true);
         break;
       case F.THREE_FIFTEEN: {
         const victim = this.players[Number(a.draw_target)];
         const flipped = this.flip();
-        if (flipped) this.discardPile.push(flipped);
+        if (flipped) this.toss(flipped);
         this.addLog(`${p.name} makes ${victim.name} do a Draw! (3:15 to Yooma): ${flipped ? this.cardLabel(flipped) : "the deck is empty"}.`);
         break;
       }
@@ -3070,7 +3666,7 @@ export class GameState {
         if (p.legend) {
           for (const other of this.players) {
             if (other.seat === seat || !other.alive || !other.legend) continue;
-            if (other.hp <= 1 && this.abilityOf(p) !== Ch.LEGEND_SLAB_THE_KILLER) continue;
+            if (other.hp <= 1 && !this.is(p, Ch.LEGEND_SLAB_THE_KILLER)) continue;
             const claim: Action = { type: "feat_claim", feat: kind, target: other.seat, label: `Claim ${F.nameOf(kind)}: ${other.name} loses 1 health`, ...payload };
             if (this.featProblem(seat, kind, claim) === "") out.push(claim);
           }
@@ -3082,7 +3678,7 @@ export class GameState {
         }
       }
     }
-    if (!p.legend && p.fame >= 1) out.push({ type: "feat_boast", label: "Boast about a Feat (reveal a new one)" });
+    if (!p.legend && p.fame >= 1) out.push({ type: "feat_boast", label: "Boast about a Feat (then your turn ends)" });
     return out;
   }
 
@@ -3136,6 +3732,7 @@ export class GameState {
       this.addLog(`${F.nameOf(gone.kind)} is discarded, with any Fame tokens on it.`);
     }
     this.turnLog.feat_done = true;
+    this.turnLog.boasted = true;
     const open = this.featRevealed.some((f) => this.featTokens(f, seat) === 0);
     if (open) {
       this.turnLog.boast_pending = true;
@@ -3169,7 +3766,7 @@ export class GameState {
       if (!this.isValidSeat(target) || target === seat || !this.players[target].alive || !this.players[target].legend) {
         return "Choose another Legend to lose 1 life point.";
       }
-      if (this.players[target].hp <= 1 && this.abilityOf(p) !== Ch.LEGEND_SLAB_THE_KILLER) return "That Legend has only one life point left.";
+      if (this.players[target].hp <= 1 && !this.is(p, Ch.LEGEND_SLAB_THE_KILLER)) return "That Legend has only one life point left.";
     }
     const problem = this.featProblem(seat, f.kind, a);
     if (problem !== "") return problem;
@@ -3197,5 +3794,1059 @@ export class GameState {
     if (Ch.BASE_IDS.includes(p.character)) p.character = `legend_${p.character}`;
     p.hp = Math.max(p.hp, 3);
     this.addLog(`${p.name} becomes a Legend!`);
+  }
+
+  // ===========================================================================
+  // Expansions: shots and answers they share
+  // ===========================================================================
+
+  /** Everything `p` can use as a Mancato! now: from the hand first, then green cards and a Crate in front of them. */
+  dodgeCards(p: PlayerState): Card[] {
+    const hand = p.hand.filter((c) => this.countsAs(p, c.kind, C.DODGE));
+    hand.sort((a, b) => Number(b.kind === C.DODGE) - Number(a.kind === C.DODGE) || keepValue(a.kind) - keepValue(b.kind));
+    if (!this.inFrontActive(p)) return hand;
+    const inPlay = p.equipment.filter((c) =>
+      c.kind === C.CRATE ? Number(c.load ?? 0) >= C.LOAD_COST[C.CRATE] : this.isGreenMissed(c.kind) && (c.turn ?? -1) < this.turnNumber);
+    return [...hand, ...inPlay];
+  }
+
+  /** `p` uses `card` (one of their dodgeCards) against a shot by `source`. */
+  private dodge(p: PlayerState, card: Card, source: number, reason = REASON_SHOT): void {
+    if (card.kind === C.CRATE && !this.findCard(p.hand, card.id)) {
+      this.addLog(`${p.name} hides behind the Crate.`);
+      this.loseLoad(p, card, C.LOAD_COST[C.CRATE]);
+      return;
+    }
+    this.toss((this.takeCard(p.hand, card.id) ?? this.takeCard(p.equipment, card.id))!);
+    if (this.missedDraws(card.kind)) {
+      this.draw(p, 1);
+      this.addLog(`${p.name} draws a card after the Mancato! (${C.displayName(card.kind)}).`);
+    }
+    this.mollyDraws(p, card, reason);
+    if (card.kind === C.DUCK && this.upgrade(p, C.DUCK, "take the Duck! back in your hand")) {
+      this.takeBack(p, card.id);
+      this.addLog(`${p.name} takes the Duck! back.`);
+    }
+    if (card.kind === C.BACKFIRE && this.isValidSeat(source) && source !== p.seat) this.quickShot(p.seat, source, "Backfire");
+  }
+
+  /** A card just discarded goes back to `p`'s hand. */
+  private takeBack(p: PlayerState, cardId: number): boolean {
+    const card = this.takeCard(this.discardPile, cardId) ?? this.takeCard(this.deck, cardId);
+    if (card) p.hand.push(card);
+    return card !== null;
+  }
+
+  /** A BANG! that comes from an effect and is over at once. `source` -1: nobody fires it. Returns whether it hit. */
+  private quickShot(source: number, target: number, why: string): boolean {
+    const t = this.players[target];
+    if (!t.alive || this.isOver()) return false;
+    const by = this.isValidSeat(source) ? this.players[source] : null;
+    this.addLog(by ? `${by.name} shoots at ${t.name}! (${why})` : `${t.name} is the target of a BANG! (${why}).`);
+    if (!by || !this.is(by, Ch.LEGEND_SLAB_THE_KILLER)) {
+      if (this.barrelSaves(t)) return false;
+      const cards = this.dodgeCards(t);
+      if (cards.length > 0) {
+        const card = this.chooseCard(t, "You're shot at!", `${by ? by.name : "A BANG!"} (${why}). Play a Mancato! or take the hit.`, cards, 0, "Take the hit (lose 1 health)");
+        if (card) {
+          this.addLog(`${t.name} dodges the shot${card.kind === C.DODGE ? "" : ` (${C.displayName(card.kind)})`}.`);
+          this.dodge(t, card, source);
+          return false;
+        }
+      }
+    }
+    this.addLog(`${t.name} is hit!`);
+    this.hit(t, 1, source);
+    return true;
+  }
+
+  /** A BANG! hits: the damage, and the Bounty for the shooter. */
+  private hit(t: PlayerState, amount: number, source: number): void {
+    const bounty = this.works(t, C.BOUNTY);
+    this.damage(t, amount, source);
+    if (!bounty || !this.isValidSeat(source) || source === t.seat || !this.players[source].alive || this.isOver()) return;
+    this.draw(this.players[source], 1);
+    this.addLog(`${this.players[source].name} draws a card for the Bounty on ${t.name}.`);
+  }
+
+  /** A shot by the attacker in `info` was canceled by `t`. */
+  private missed(info: Pending, t: PlayerState): void {
+    const p = this.players[Number(info.attacker)];
+    if (info.bang_card && p.seat === this.currentSeat) this.turnLog.wounded_pride = true;
+    if (info.bang_card && this.is(p, Ch.BLOODY_MARY)) {
+      this.draw(p, 1);
+      this.addLog(`${p.name} draws a card for the canceled BANG! (Bloody Mary).`);
+    }
+    if (info.buntline && t.alive && t.hand.length > 0) {
+      this.addLog(`${t.name} must discard a card (Buntline Special).`);
+      this.discardOne(t, "Buntline Special");
+    }
+    if (Number(info.flint ?? -1) !== -1 && this.upgrade(p, C.FLINTLOCK, "take the Flintlock back in your hand") && this.takeBack(p, Number(info.flint))) {
+      this.addLog(`${p.name} takes the Flintlock back.`);
+    }
+  }
+
+  /** `p` discards a card of their choice from their hand. */
+  private discardOne(p: PlayerState, why: string): Card | null {
+    if (p.hand.length === 0) return null;
+    const card = this.chooseCard(p, why, "Choose a card to discard.", p.hand, worstIndex(p.hand))!;
+    this.toss(this.takeCard(p.hand, card.id)!);
+    return card;
+  }
+
+  /** The other living players, starting on `seat`'s left. */
+  private othersFrom(seat: number): PlayerState[] {
+    return this.players.map((_, i) => this.players[this.seatAfter(seat, i)]).filter((o) => o.seat !== seat && o.alive);
+  }
+
+  /** Living players in reach of `seat`'s weapon. */
+  private inRange(seat: number): number[] {
+    return this.aliveSeats().filter((t) => t !== seat && this.distance(seat, t) <= this.weaponRange(seat));
+  }
+
+  /** A card that is not a BANG! card, played as one (Legend Calamity Janet, Lemat, Showdown). */
+  private anyCardBang(seat: number, target: number, card: Card): void {
+    const p = this.players[seat];
+    this.lastPlayedCard = card;
+    this.shotsThisTurn += 1;
+    this.noteHostility(seat, target);
+    this.addLog(`${p.name} shoots at ${this.players[target].name}!${card.kind === C.SHOT ? "" : ` (${C.displayName(card.kind)})`}`);
+    if (this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
+    this.shootCard(seat, target, card);
+  }
+
+  // ===========================================================================
+  // Expansions: brown cards
+  // ===========================================================================
+
+  /** The brown cards of The Valley of Shadows and Armed & Dangerous. */
+  private newBrownEffect(seat: number, kind: string, card: Card, target: number, targetCard: number): void {
+    const p = this.players[seat];
+    const t = this.players[target];
+    switch (kind) {
+      case C.AIM:
+        this.addLog(`${p.name} takes Aim and shoots at ${t.name}!`);
+        if (this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
+        this.bang(seat, target, { card, damage: 2 });
+        break;
+      case C.FANNING: {
+        this.addLog(`${p.name} fires at ${t.name} (Fanning)!`);
+        // The second shot is mandatory. It is settled first, so the game can then wait for the first one.
+        const near = this.aliveSeats().filter((o) => o !== seat && o !== target && this.distance(target, o) === 1);
+        const second = this.chooseSeat(p, "Fanning", `Who next to ${t.name} is shot at too?`, near);
+        if (second !== -1) {
+          this.noteHostility(seat, second);
+          this.quickShot(seat, second, "Fanning");
+        }
+        this.bang(seat, target);
+        break;
+      }
+      case C.TOMAHAWK:
+        this.addLog(`${p.name} throws a Tomahawk at ${t.name}!`);
+        this.bang(seat, target);
+        break;
+      case C.LAST_CALL:
+        this.heal(p, 1);
+        this.addLog(`${p.name} has a Last Call and regains 1 health (${p.hp}/${p.maxHp}).`);
+        break;
+      case C.BANDIDOS:
+        this.addLog(`${p.name} calls the Bandidos!`);
+        for (const o of this.othersFrom(seat)) {
+          if (this.isOver()) return;
+          if (!o.alive || this.cantBeTouched(o, card) || this.avoids(o, kind, card, seat, false)) continue;
+          const n = Math.min(2, o.hand.length);
+          const pay = n > 0 && this.yes(o, "Bandidos", `Discard ${n} card${n === 1 ? "" : "s"}, or lose 1 life point?`, `Discard ${n}`, "Lose 1 health", o.hp <= 2 || o.hand.length > o.hp);
+          if (pay) {
+            for (let i = 0; i < n; i++) this.discardOne(o, "Bandidos");
+            this.addLog(`${o.name} discards ${n} card${n === 1 ? "" : "s"} for the Bandidos.`);
+          } else {
+            this.addLog(`${o.name} is hit by the Bandidos and loses 1 life point.`);
+            this.damage(o, 1, seat);
+          }
+        }
+        break;
+      case C.POKER: {
+        this.addLog(`${p.name} starts a Poker game.`);
+        const played: Card[] = [];
+        for (const o of this.othersFrom(seat)) {
+          if (o.hand.length === 0 || this.cantBeTouched(o, card) || this.avoids(o, kind, card, seat, false)) continue;
+          const given = this.chooseCard(o, "Poker", "Choose a card to discard. Without an Ace on the table, the dealer takes up to 2 of them.", o.hand, worstIndex(o.hand))!;
+          played.push(this.takeCard(o.hand, given.id)!);
+        }
+        if (played.length > 0) this.addLog(`The others discard ${played.map((c) => `the ${this.cardLabel(c)}`).join(", ")}.`);
+        if (played.some((c) => c.rank === 1)) this.addLog("There is an Ace: nobody draws them.");
+        else {
+          for (let i = 0; i < 2 && played.length > 0; i++) {
+            const won = this.chooseCard(p, "Poker", `There is no Ace: take ${i === 0 ? "up to 2 cards" : "one more"}.`, played, bestIndex(played), "No more");
+            if (!won) break;
+            p.hand.push(this.takeCard(played, won.id)!);
+            this.addLog(`${p.name} takes the ${this.cardLabel(won)} from the Poker table.`);
+          }
+        }
+        this.toss(...played);
+        break;
+      }
+      case C.TORNADO:
+        this.addLog(`A Tornado hits the town: everyone discards a card and draws 2.`);
+        for (const o of [p, ...this.othersFrom(seat)]) {
+          if (this.cantBeTouched(o, card)) continue;
+          this.discardOne(o, "Tornado");
+          this.draw(o, 2);
+        }
+        break;
+      case C.NIP: {
+        let points = 1;
+        while (p.hp + points < p.maxHp && this.upgrade(p, C.NIP, "regain 1 more life point")) points += 1;
+        this.heal(p, points);
+        this.addLog(`${p.name} drinks A Little Nip (${p.hp}/${p.maxHp}).`);
+        break;
+      }
+      case C.CARAVAN: {
+        const more = this.upgrade(p, C.CARAVAN, "draw 1 more card") ? 1 : 0;
+        this.draw(p, 2 + more);
+        this.addLog(`${p.name} meets the Caravan and draws ${2 + more}.`);
+        break;
+      }
+      case C.ARROW:
+        for (const at of this.withExtra(p, C.ARROW, target, this.aliveSeats().filter((o) => o !== seat && o !== target))) {
+          const o = this.players[at];
+          if (!o.alive || this.isOver()) continue;
+          this.addLog(`${p.name} shoots an Arrow at ${o.name}!`);
+          const bangs = o.hand.filter((c) => this.countsAs(o, c.kind, C.SHOT));
+          const used = bangs.length > 0 ? this.chooseCard(o, "Arrow", `${p.name} shoots an Arrow at you. Discard a BANG! card or lose 1 life point.`, bangs, 0, "Lose 1 health") : null;
+          if (used) {
+            this.toss(this.takeCard(o.hand, used.id)!);
+            this.addLog(`${o.name} discards a ${C.displayName(used.kind)} against the Arrow.`);
+            this.mollyDraws(o, used, "");
+          } else {
+            this.addLog(`${o.name} is hit by the Arrow.`);
+            this.damage(o, 1, seat);
+          }
+        }
+        break;
+      case C.QUICK_SHOT: {
+        const at = this.withExtra(p, C.QUICK_SHOT, target, this.inRange(seat).filter((o) => o !== target));
+        for (const other of at.slice(1)) this.quickShot(seat, other, "Quick Shot");
+        this.addLog(`${p.name} fires a Quick Shot at ${t.name}!`);
+        this.bang(seat, target);
+        break;
+      }
+      case C.FLINTLOCK:
+        this.addLog(`${p.name} fires the Flintlock at ${t.name}!`);
+        this.bang(seat, target, { flint: card.id });
+        break;
+      case C.RELOADING:
+        this.addLog(`${p.name} is Reloading.`);
+        this.chooseLoad(p, 3);
+        break;
+      case C.RUST:
+        this.addLog(`${p.name} plays Rust: everyone else loses Loads.`);
+        for (const o of this.othersFrom(seat)) {
+          if (this.isOver()) return;
+          if (this.cantBeTouched(o, card) || this.avoids(o, kind, card, seat, false)) continue;
+          let moved = 0;
+          if (o.load > 0) moved += this.loseLoad(o, null, 1);
+          for (const c of this.dangerousOf(o, true)) moved += this.loseLoad(o, c, 1);
+          this.addLoad(p, null, moved);
+        }
+        break;
+      case C.SQUAW: {
+        const taken = this.takeFromPlayer(t, targetCard);
+        if (!taken) break;
+        if (this.upgrade(p, C.SQUAW, `take the ${C.displayName(taken.kind)} in your hand`)) this.takeIntoHand(p, taken);
+        else this.toss(taken);
+        this.addLog(`${p.name} removes the ${C.displayName(taken.kind)} of ${t.name} (Squaw).`);
+        break;
+      }
+    }
+  }
+
+  /** Diamonds do nothing to Apache Kid. */
+  private cantBeTouched(o: PlayerState, card: Card): boolean {
+    return o.seat !== this.currentSeat && this.suit(card) === "diamonds" && this.diamondShield(o);
+  }
+
+  /** The target and, for a Load each, more of them (Arrow, Quick Shot). */
+  private withExtra(p: PlayerState, kind: string, target: number, others: number[]): number[] {
+    const all = [target];
+    let left = [...others];
+    while (left.length > 0 && this.pool(p) >= C.LOAD_COST[kind]) {
+      const next = this.chooseSeat(p, C.displayName(kind), `Pay ${C.LOAD_COST[kind]} Load to shoot another player too? You have ${this.pool(p)}.`, left, "No");
+      if (next === -1) break;
+      this.payPool(p, C.LOAD_COST[kind]);
+      this.noteHostility(p.seat, next);
+      all.push(next);
+      left = left.filter((o) => o !== next);
+    }
+    return all;
+  }
+
+  /** Saved!: someone else may keep `p` from losing a life point. Returns what they still lose. */
+  private savedFrom(p: PlayerState, amount: number): number {
+    for (const o of this.othersFrom(p.seat)) {
+      while (amount > 0) {
+        const card = this.findKind(o.hand, C.SAVED);
+        if (!card) break;
+        const dying = p.hp - amount <= 0;
+        const lawful = o.role === R.WARDEN || o.role === R.DEPUTY;
+        const friend = !this.freeForAll() && p.role === R.WARDEN && (lawful || (o.role === R.DRIFTER && this.standingCount() > 2));
+        if (!this.yes(o, "Saved!", `${p.name} is about to lose ${amount === 1 ? "a life point" : `${amount} life points`}${dying ? " and be eliminated" : ""}. Prevent 1?`, "Play Saved!", "No", friend)) break;
+        this.toss(this.takeCard(o.hand, card.id)!);
+        amount -= 1;
+        this.addLog(`${o.name} plays Saved! and keeps ${p.name} from losing 1 life point.`);
+        this.mollyDraws(o, card, "");
+        if (dying && p.hp - amount > 0) {
+          const hand = p.hand.length > 0 && this.choose(o, "Saved!", `Draw 2 cards: from where?`, [{ label: "From the deck" }, { label: `From ${p.name}'s hand` }], 0) === 1;
+          for (let i = 0; i < 2; i++) {
+            if (!hand) this.draw(o, 1);
+            else {
+              const taken = this.takeRandom(p.hand);
+              if (taken) o.hand.push(taken);
+            }
+          }
+          this.addLog(`${o.name} draws 2 cards from ${hand ? `${p.name}'s hand` : "the deck"}.`);
+        }
+      }
+    }
+    return amount;
+  }
+
+  // ===========================================================================
+  // Armed & Dangerous: Loads
+  // ===========================================================================
+
+  /** Loads left in the supply. */
+  supply(): number {
+    let out = 0;
+    for (const p of this.players) {
+      out += p.load + Number(p.weapon?.load ?? 0);
+      for (const c of p.equipment) out += Number(c.load ?? 0);
+    }
+    return LOADS - out;
+  }
+
+  /** The orange cards in front of `p`. A Bomb is not theirs to use. */
+  dangerousOf(p: PlayerState, withBomb = false): Card[] {
+    return [...p.equipment, ...(p.weapon ? [p.weapon] : [])].filter((c) => C.DANGEROUS_KINDS.includes(c.kind) && (withBomb || c.kind !== C.BOMB));
+  }
+
+  /** All the Loads `p` can pay with. */
+  pool(p: PlayerState): number {
+    return p.load + this.dangerousOf(p).reduce((sum, c) => sum + Number(c.load ?? 0), 0);
+  }
+
+  /** Adds Loads to a card of theirs, or to the character (null). */
+  private addLoad(p: PlayerState, card: Card | null, amount: number): void {
+    const has = card ? Number(card.load ?? 0) : p.load;
+    const n = Math.max(0, Math.min(amount, MAX_LOAD - has, this.supply()));
+    if (card) card.load = has + n;
+    else p.load += n;
+  }
+
+  /** Takes Loads off a card in front of `p`, or off the character. An empty card is discarded; an empty Bomb explodes. */
+  private loseLoad(p: PlayerState, card: Card | null, amount: number): number {
+    if (!card) {
+      const n = Math.min(amount, p.load);
+      p.load -= n;
+      return n;
+    }
+    if (!this.isInPlay(p, card.id)) return 0; // Gone already: an exploding Bomb eliminated them, say.
+    const n = Math.min(amount, Number(card.load ?? 0));
+    card.load = Number(card.load ?? 0) - n;
+    if (card.load > 0) return n;
+    if (p.weapon?.id === card.id) p.weapon = null;
+    else this.takeCard(p.equipment, card.id);
+    this.toss(card);
+    if (card.kind === C.BOMB) {
+      this.addLog(`The Bomb explodes in front of ${p.name}!`);
+      this.damage(p, 2, -1);
+    } else this.addLog(`${p.name}'s ${C.displayName(card.kind)} has no Loads left and is discarded.`);
+    return n;
+  }
+
+  /** Pays from the character first, then from the fullest cards, so no card runs out before it must. */
+  private payPool(p: PlayerState, amount: number): void {
+    let due = amount - this.loseLoad(p, null, amount);
+    while (due > 0) {
+      const card = this.dangerousOf(p).sort((a, b) => Number(b.load ?? 0) - Number(a.load ?? 0))[0];
+      if (!card) return;
+      due -= this.loseLoad(p, card, 1);
+    }
+  }
+
+  /** Offers the upgrade of a brown card, and pays for it. */
+  private upgrade(p: PlayerState, kind: string, what: string): boolean {
+    const cost = C.LOAD_COST[kind];
+    if (this.pool(p) < cost) return false;
+    if (!this.yes(p, C.displayName(kind), `Pay ${cost} Load${cost === 1 ? "" : "s"} to ${what}? You have ${this.pool(p)}.`, `Pay ${cost}`, "No", true)) return false;
+    this.payPool(p, cost);
+    return true;
+  }
+
+  /** `p` puts up to `amount` Loads from the supply on their orange cards and character, one by one. */
+  private chooseLoad(p: PlayerState, amount: number, onlyCards = false, fromSelf = false): void {
+    if (!this.armed || !p.alive) return;
+    for (let i = 0; i < amount; i++) {
+      if (fromSelf ? p.load === 0 : this.supply() === 0) return;
+      const cards = this.dangerousOf(p).filter((c) => Number(c.load ?? 0) < MAX_LOAD);
+      const options: ChoiceOption[] = cards.map((card) => ({ label: `${C.displayName(card.kind)} (${card.load ?? 0})`, card }));
+      if (!onlyCards && p.load < MAX_LOAD) options.push({ label: `${Ch.displayName(p.character)} (${p.load})` });
+      if (options.length === 0) return;
+      const low = cards.reduce((best, c, at) => (Number(c.load ?? 0) < Number(cards[best].load ?? 0) ? at : best), 0);
+      const at = this.choose(p, "Load", amount === 1 ? "Where does the Load go?" : `Load ${i + 1} of ${amount}: where does it go?`, options, low);
+      if (fromSelf) this.loseLoad(p, null, 1);
+      this.addLoad(p, cards[at] ?? null, 1);
+    }
+  }
+
+  /** A blue or orange card has been put in play by `p`. */
+  private putInPlay(p: PlayerState, card: Card): void {
+    if (!this.armed || C.GREEN_KINDS.includes(card.kind)) return;
+    if (C.DANGEROUS_KINDS.includes(card.kind)) card.load = Math.min(3, this.supply());
+    else this.chooseLoad(p, 1);
+    for (const o of this.othersFrom(p.seat)) {
+      if (!this.is(o, Ch.AL_PREACHER) || this.pool(o) < 2) continue;
+      if (!this.yes(o, "Al Preacher", `${p.name} plays a ${C.displayName(card.kind)}. Pay 2 Loads to draw a card? You have ${this.pool(o)}.`, "Pay 2: draw 1", "No", true)) continue;
+      this.payPool(o, 2);
+      this.draw(o, 1);
+      this.addLog(`${o.name} pays 2 Loads and draws a card (Al Preacher).`);
+    }
+  }
+
+  /** An orange weapon's trick with a BANG! card. Returns true when the shot can't be canceled. */
+  private weaponTricks(p: PlayerState, t: PlayerState, card: Card, info: Pending): boolean {
+    const weapon = p.seat === this.currentSeat ? this.armedWith(p) : null;
+    if (!weapon || !C.DANGEROUS_KINDS.includes(weapon.kind) || Number(weapon.load ?? 0) < 1) return false;
+    if (weapon.kind === C.DOUBLE_BARREL && this.suit(card) !== "diamonds") return false;
+    const what: Record<string, string> = {
+      [C.BIG_FIFTY]: `${t.name}'s ability and cards in play do nothing against it`,
+      [C.BUNTLINE]: `if it is canceled, ${t.name} discards a card`,
+      [C.DOUBLE_BARREL]: "it can't be canceled",
+      [C.THUNDERER]: "you take the BANG! card back",
+    };
+    const useful = weapon.kind !== C.BIG_FIFTY || this.is(t, Ch.JOURDONNAIS) || t.equipment.some((c) => c.kind === C.BARREL || c.kind === C.CRATE || this.isGreenMissed(c.kind));
+    if (!this.yes(p, C.displayName(weapon.kind), `Pay 1 Load: ${what[weapon.kind]}. It has ${weapon.load}.`, "Pay 1", "No", useful)) return false;
+    this.addLog(`${p.name} uses the ${C.displayName(weapon.kind)}.`);
+    this.loseLoad(p, weapon, 1);
+    if (weapon.kind === C.BIG_FIFTY) this.suppressed = t.seat;
+    if (weapon.kind === C.BUNTLINE) info.buntline = true;
+    if (weapon.kind === C.THUNDERER) this.takeBack(p, card.id);
+    return weapon.kind === C.DOUBLE_BARREL;
+  }
+
+  /** The Bomb in front of `p` at the start of their turn. */
+  private bombTicks(p: PlayerState, card: Card): void {
+    const flipped = this.judge(p, C.BOMB);
+    if (!flipped) return;
+    if (this.judgmentGood(C.BOMB, flipped)) {
+      const free = this.aliveSeats().filter((o) => o !== p.seat && !this.players[o].hasEquipment(C.BOMB));
+      const next = this.chooseSeat(p, "Bomb", "Who gets the Bomb?", free);
+      if (next === -1) return;
+      this.players[next].equipment.push(this.takeCard(p.equipment, card.id)!);
+      this.addLog(`${p.name} passes the Bomb to ${this.players[next].name}.`);
+      return;
+    }
+    this.addLog(`The Bomb in front of ${p.name} ticks: it loses 2 Loads.`);
+    this.loseLoad(p, card, 2);
+  }
+
+  // ===========================================================================
+  // Expansions: what a player can do in their turn, besides playing cards
+  // ===========================================================================
+
+  /** The modes the expansions add. They all go through useMode. */
+  private extraModes(p: PlayerState): Mode[] {
+    const modes: Mode[] = [];
+    const seat = p.seat;
+    const add = (id: string, label: string, more: Partial<Mode> = {}) => {
+      const mode: Mode = { id, label, cards: [], aim: false, targets: [], choice: false, action: { type: "use", use: id }, ...more };
+      if (mode.aim && mode.targets.length === 0) return;
+      modes.push(mode);
+    };
+    const hand = p.hand.filter((c) => !this.turnLog.cuffs || this.suit(c) === this.turnLog.cuffs);
+    const ids = (cards: Card[]) => cards.map((c) => c.id);
+    const range = this.inRange(seat);
+    const sermon = this.ev(Ev.SERMON);
+    const bangs = sermon ? [] : hand.filter((c) => this.countsAs(p, c.kind, C.SHOT));
+    const others = this.aliveSeats().filter((o) => o !== seat);
+    const withPlay = others.filter((o) => this.players[o].takeableEquipment().length > 0 || this.players[o].weapon);
+
+    const lemat = this.armedWith(p)?.kind === C.LEMAT;
+    if ((lemat || this.ev(Ev.SHOWDOWN)) && !sermon && hand.length > 0 && this.canShootAgain(seat)) {
+      add("any_bang", "Any card as a BANG!", { cards: ids(hand), aim: true, targets: this.getValidTargets(seat, C.SHOT) });
+    }
+    if (this.ev(Ev.SNIPER) && bangs.length >= 2 && this.canShootAgain(seat)) add("sniper", "Sniper: 2 BANG! cards", { cards: ids(bangs), aim: true, targets: range });
+    if (this.ev(Ev.RICOCHET) && bangs.length > 0) add("ricochet", "Ricochet a card in play", { cards: ids(bangs), aim: true, targets: withPlay, choice: true, in_play: true });
+    if (this.ev(Ev.LADY_ROSE) && !p.used.lady_rose && others.length > 0) {
+      add("lady_rose", `Swap places with ${this.players[this.onTheRight(seat)].name}, who skips a turn`);
+    }
+    if (this.ev(Ev.DOROTHY) && !p.used.dorothy) add("dorothy", "Dorothy Rage: force a card", { aim: true, targets: others.filter((o) => this.players[o].hand.length > 0) });
+
+    const clubs = sermon ? [] : hand.filter((c) => this.suit(c) === "clubs");
+    if (this.is(p, Ch.BLACK_FLOWER) && !p.used.flower && clubs.length > 0) add("flower", "A Clubs card as an extra BANG!", { cards: ids(clubs), aim: true, targets: range });
+    if (this.is(p, Ch.DER_SPOT) && !p.used.der_spot && bangs.length > 0) add("der_spot", "A BANG! card as a Gatling!", { cards: ids(bangs) });
+    if (this.is(p, Ch.FLINT_WESTWOOD) && !p.used.flint && p.hand.length > 0) {
+      add("flint", "Trade a card for 2 of someone's", { cards: ids(p.hand), aim: true, targets: others.filter((o) => this.players[o].hand.length > 0) });
+    }
+    const last = this.turnLog.repeat as { kind: string; card: Card } | null;
+    if (last && this.is(p, Ch.LEE_VAN_KLIFF)) {
+      const cards = p.hand.filter((c) => c.kind === C.SHOT || this.ev(Ev.SHOWDOWN));
+      const aim = C.targetingOf(last.kind) !== "none";
+      if (cards.length > 0 && !(last.kind === C.TONIC && (this.aliveCount() <= 2 || p.hp >= p.maxHp))) {
+        add("repeat", `Discard a BANG! card: ${C.displayName(last.kind)} again`, {
+          cards: ids(cards), aim, targets: aim ? this.getValidTargets(seat, last.kind, this.suit(last.card)) : [],
+          choice: [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW].includes(last.kind), in_play: last.kind === C.SQUAW,
+        });
+      }
+    }
+    if (!this.armed) return modes;
+
+    if (this.is(p, Ch.MEXICALI_KID) && !p.used.mexicali && this.pool(p) >= 2) add("mexicali", "Pay 2 Loads: an extra BANG!", { aim: true, targets: range });
+    if (this.is(p, Ch.BASS_GREEVES) && !p.used.bass && p.hand.length > 0 && this.supply() > 0) add("bass", "Discard a card: 2 Loads", { cards: ids(p.hand) });
+    if (this.is(p, Ch.FRANKIE_CANTON) && !p.used.frankie && p.load < MAX_LOAD && this.frankieSources(p).length > 0) add("frankie", "Take 1 Load from any card");
+    if (this.is(p, Ch.RED_RINGO) && !p.used.ringo && p.load > 0 && this.dangerousOf(p).some((c) => Number(c.load ?? 0) < MAX_LOAD)) add("ringo", "Move up to 2 Loads to your cards");
+    if (!this.inFrontActive(p)) return modes;
+    for (const card of p.equipment) {
+      const cost = C.LOAD_COST[card.kind];
+      if (!C.DANGEROUS_KINDS.includes(card.kind) || !cost || Number(card.load ?? 0) < cost) continue;
+      const id = `load_${card.kind}`;
+      const pay = `${C.displayName(card.kind)} (${cost})`;
+      if (card.kind === C.ACE_SLEEVE) add(id, `${pay}: draw 1`);
+      if (card.kind === C.BANDOLIER && !p.used.bandolier) add(id, `${pay}: extra BANG!`);
+      if (card.kind === C.BEER_KEG && p.hp < p.maxHp && !p.ghost) add(id, `${pay}: +1 health`);
+      if (card.kind === C.BELL_TOWER && !this.turnLog.bell) add(id, `${pay}: all at distance 1`);
+      if (card.kind === C.LOCK_PICK) add(id, `${pay}: draw from a hand`, { aim: true, targets: others.filter((o) => this.players[o].hand.length > 0) });
+      if (card.kind === C.WHIP) add(id, `${pay}: remove a card`, { aim: true, targets: withPlay, choice: true, in_play: true });
+    }
+    return modes;
+  }
+
+  private onTheRight(seat: number): number {
+    for (let step = 1; step < this.players.length; step++) {
+      const other = this.seatAfter(seat, -step);
+      if (this.players[other].alive) return other;
+    }
+    return seat;
+  }
+
+  /** Everything Frankie Canton can take a Load from. */
+  private frankieSources(p: PlayerState): { owner: PlayerState; card: Card | null }[] {
+    return this.players.filter((o) => o.alive).flatMap((o) => [
+      ...(o.seat !== p.seat && o.load > 0 ? [{ owner: o, card: null }] : []),
+      ...this.dangerousOf(o, true).map((card) => ({ owner: o, card })),
+    ]);
+  }
+
+  private useMode(seat: number, action: Action): string {
+    const p = this.players[seat];
+    const mode = this.getModes(seat).find((m) => m.action.type === "use" && m.id === str(action.use));
+    if (!mode) return "You can't do that right now.";
+    const target = num(action, "target", -1);
+    if (mode.aim && !mode.targets.includes(target)) return "Pick a valid target.";
+    const cardId = num(action, "card_id", -1);
+    if (mode.cards.length > 0 && !mode.cards.includes(cardId)) return "Pick one of your cards for that.";
+    const targetCard = num(action, "target_card", RANDOM_HAND_CARD);
+    const t = this.players[target];
+    if (mode.in_play && !this.isInPlay(t, targetCard)) return "Pick a card in play.";
+    if (mode.choice && !mode.in_play && (targetCard === RANDOM_HAND_CARD ? t.hand.length === 0 : !this.isInPlay(t, targetCard))) return "Pick one of their cards.";
+    const spend = () => {
+      const card = this.takeCard(p.hand, cardId)!;
+      this.toss(card);
+      this.lastPlayedCard = card;
+      return card;
+    };
+
+    if (mode.id.startsWith("load_")) {
+      const card = this.findKind(p.equipment, mode.id.slice(5))!;
+      this.loseLoad(p, card, C.LOAD_COST[card.kind]);
+      return this.dangerousEffect(p, card.kind, t, targetCard);
+    }
+    switch (mode.id) {
+      case "any_bang": {
+        const card = this.findCard(p.hand, cardId)!;
+        if (this.cantBeTouched(t, card)) return "Apache Kid is unaffected by Diamonds.";
+        spend();
+        this.anyCardBang(seat, target, card);
+        this.cardPlayed(card);
+        return "";
+      }
+      case "sniper": {
+        const first = spend();
+        const second = p.hand.find((c) => c.kind === C.SHOT) ?? p.hand.find((c) => this.countsAs(p, c.kind, C.SHOT))!;
+        this.toss(this.takeCard(p.hand, second.id)!);
+        this.shotsThisTurn += 1;
+        this.noteHostility(seat, target);
+        this.addLog(`${p.name} shoots at ${t.name}! It takes 2 Mancato! cards to cancel it (Sniper).`);
+        this.cardPlayed(first);
+        this.cardPlayed(second);
+        this.bang(seat, target, { card: first, dodges: 2 });
+        return "";
+      }
+      case "ricochet": {
+        const inPlay = [...t.equipment, ...(t.weapon ? [t.weapon] : [])].find((c) => c.id === targetCard)!;
+        const card = spend();
+        this.cardPlayed(card);
+        this.noteHostility(seat, target);
+        this.addLog(`${p.name} shoots at ${t.name}'s ${C.displayName(inPlay.kind)} (Ricochet).`);
+        const cards = this.dodgeCards(t);
+        const saved = cards.length > 0 ? this.chooseCard(t, "Ricochet", `${p.name} shoots at your ${C.displayName(inPlay.kind)}. Play a Mancato! to keep it?`, cards, keepValue(inPlay.kind) >= 4 ? 0 : cards.length, "Let it go") : null;
+        if (saved) {
+          this.addLog(`${t.name} plays a Mancato! and keeps it.`);
+          this.dodge(t, saved, seat);
+        } else {
+          const gone = this.takeFromPlayer(t, targetCard);
+          if (gone) this.toss(gone);
+          this.addLog(`${t.name} loses the ${C.displayName(inPlay.kind)}.`);
+        }
+        return "";
+      }
+      case "lady_rose": {
+        p.used.lady_rose = true;
+        const other = this.onTheRight(seat);
+        const a = this.order.indexOf(seat);
+        const b = this.order.indexOf(other);
+        [this.order[a], this.order[b]] = [this.order[b], this.order[a]];
+        this.players[other].skipTurn = true;
+        this.addLog(`${p.name} swaps places with ${this.players[other].name}, who will skip a turn (Lady Rose of Texas).`);
+        return "";
+      }
+      case "dorothy":
+        p.used.dorothy = true;
+        this.forcePlay(p, t);
+        return "";
+      case "flower":
+        p.used.flower = true;
+        this.cardPlayed(spend());
+        this.noteHostility(seat, target);
+        this.addLog(`${p.name} shoots an extra BANG! at ${t.name} with a Clubs card (Black Flower).`);
+        this.bang(seat, target);
+        return "";
+      case "der_spot": {
+        p.used.der_spot = true;
+        const card = spend();
+        this.cardPlayed(card);
+        this.addLog(`${p.name} fires a Gatling! with a BANG! card (Der Spot Burst Ringer).`);
+        this.askEveryoneElse(REASON_VOLLEY, C.DODGE, seat, this.suit(card));
+        return "";
+      }
+      case "flint": {
+        p.used.flint = true;
+        const given = this.takeCard(p.hand, cardId)!;
+        this.noteHostility(seat, target);
+        const got: Card[] = [];
+        for (let i = 0; i < 2 && t.hand.length > 0; i++) {
+          const card = this.takeFromPlayer(t, RANDOM_HAND_CARD);
+          if (card) got.push(card);
+          if (this.isOver() || !p.alive) break;
+        }
+        if (!p.alive || this.isOver()) {
+          this.toss(given, ...got);
+          return "";
+        }
+        p.hand.push(...got);
+        t.hand.push(given);
+        this.addLog(`${p.name} trades a card for ${got.length} from ${t.name}'s hand (Flint Westwood).`);
+        return "";
+      }
+      case "repeat": {
+        const { kind, card } = this.turnLog.repeat as { kind: string; card: Card };
+        this.turnLog.repeat = null;
+        this.toss(this.takeCard(p.hand, cardId)!);
+        this.cardPlayed(null);
+        this.addLog(`${p.name} discards a BANG! card to repeat the ${C.displayName(kind)} (Lee Van Kliff).`);
+        if (HOSTILE_KINDS.includes(kind)) this.noteHostility(seat, target);
+        this.brownEffect(seat, kind, card, target, targetCard);
+        return "";
+      }
+      case "mexicali":
+        p.used.mexicali = true;
+        this.payPool(p, 2);
+        this.noteHostility(seat, target);
+        this.addLog(`${p.name} pays 2 Loads and shoots an extra BANG! at ${t.name} (Mexicali Kid).`);
+        this.bang(seat, target);
+        return "";
+      case "bass": {
+        p.used.bass = true;
+        this.toss(this.takeCard(p.hand, cardId)!);
+        // Both Loads go to the same place.
+        const cards = this.dangerousOf(p).filter((c) => Number(c.load ?? 0) < MAX_LOAD);
+        const at = this.choose(p, "Bass Greeves", "Where do the 2 Loads go?", [...cards.map((card) => ({ label: `${C.displayName(card.kind)} (${card.load ?? 0})`, card })), { label: `Bass Greeves (${p.load})` }], 0);
+        this.addLoad(p, cards[at] ?? null, 2);
+        this.addLog(`${p.name} discards a card for 2 Loads (Bass Greeves).`);
+        return "";
+      }
+      case "frankie": {
+        p.used.frankie = true;
+        const sources = this.frankieSources(p);
+        const theirs = sources.findIndex((s) => s.owner.seat !== seat);
+        const from = sources[this.choose(p, "Frankie Canton", "Take 1 Load from where?", sources.map((s) => ({ label: `${s.owner.name}: ${s.card ? C.displayName(s.card.kind) : Ch.displayName(s.owner.character)} (${s.card ? s.card.load : s.owner.load})`, card: s.card ?? undefined })), Math.max(theirs, 0))];
+        this.addLoad(p, null, 1);
+        this.addLog(`${p.name} takes a Load from ${from.owner.name}'s ${from.card ? C.displayName(from.card.kind) : "character"} (Frankie Canton).`);
+        this.loseLoad(from.owner, from.card, 1);
+        return "";
+      }
+      case "ringo":
+        p.used.ringo = true;
+        this.chooseLoad(p, 2, true, true);
+        this.addLog(`${p.name} moves Loads to their cards (Red Ringo).`);
+        return "";
+    }
+    return "Unknown action.";
+  }
+
+  /** What an orange object does, once its Loads are paid. */
+  private dangerousEffect(p: PlayerState, kind: string, t: PlayerState, targetCard: number): string {
+    switch (kind) {
+      case C.ACE_SLEEVE:
+        this.draw(p, 1);
+        this.addLog(`${p.name} has an Ace up the Sleeve and draws a card.`);
+        break;
+      case C.BANDOLIER:
+        p.used.bandolier = true;
+        this.turnLog.extra_shots = Number(this.turnLog.extra_shots ?? 0) + 1;
+        this.addLog(`${p.name} uses the Bandolier: one more BANG! card this turn.`);
+        break;
+      case C.BEER_KEG:
+        this.heal(p, 1);
+        this.addLog(`${p.name} drinks from the Beer Keg (${p.hp}/${p.maxHp}).`);
+        break;
+      case C.BELL_TOWER:
+        this.turnLog.bell = true;
+        this.addLog(`${p.name} climbs the Bell Tower: everyone is at distance 1 for the next card.`);
+        break;
+      case C.LOCK_PICK: {
+        this.noteHostility(p.seat, t.seat);
+        const taken = this.takeFromPlayer(t, RANDOM_HAND_CARD);
+        if (taken) p.hand.push(taken);
+        this.addLog(`${p.name} takes a card from ${t.name}'s hand (Lock Pick).`);
+        break;
+      }
+      case C.WHIP: {
+        this.noteHostility(p.seat, t.seat);
+        const gone = this.takeFromPlayer(t, targetCard);
+        if (gone) this.toss(gone);
+        this.addLog(`${p.name} knocks away ${t.name}'s ${C.displayName(gone?.kind ?? "")} (Whip).`);
+        break;
+      }
+    }
+    return "";
+  }
+
+  /** Dorothy Rage: `p` names a card, and `t` plays it as if it were their turn. */
+  private forcePlay(p: PlayerState, t: PlayerState): void {
+    const kinds = [...new Set(C.buildDeck(this.sets).map((c) => c.kind))]
+      .filter((k) => !C.GREEN_KINDS.includes(k) && ![C.DODGE, C.SCHIVATA, C.BACKFIRE, C.DUCK, C.ESCAPE, C.SAVED, C.AIM].includes(k))
+      .sort((a, b) => C.displayName(a).localeCompare(C.displayName(b)));
+    const kind = kinds[this.choose(p, "Dorothy Rage", `Which card must ${t.name} play?`, kinds.map((k) => ({ label: C.displayName(k) })), Math.max(kinds.indexOf(C.SHOT), 0))];
+    this.addLog(`${p.name} tells ${t.name} to play a ${C.displayName(kind)} (Dorothy Rage).`);
+    const card = this.findKind(t.hand, kind);
+    if (!card) {
+      this.addLog(`${t.name} doesn't have one and shows their hand: ${t.hand.map((c) => C.displayName(c.kind)).join(", ")}.`);
+      return;
+    }
+    const shots = this.shotsThisTurn;
+    const cuffs = this.turnLog.cuffs;
+    this.shotsThisTurn = 0;
+    this.turnLog.cuffs = "";
+    const problem = this.cardBlocker(t.seat, card);
+    if (problem !== "") this.addLog(`${t.name} can't play it now.`);
+    else {
+      const targets = this.getValidTargets(t.seat, kind, this.suit(card));
+      const target = targets.length > 0 ? this.chooseSeat(p, C.displayName(kind), `Who does ${t.name} play it on?`, targets) : -1;
+      let targetCard = RANDOM_HAND_CARD;
+      if ([C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW].includes(kind)) {
+        const them = this.players[target];
+        const inPlay = [...(them.weapon ? [them.weapon] : []), ...them.takeableEquipment()];
+        const canHand = kind !== C.SQUAW && them.hand.length > 0;
+        targetCard = this.chooseCard(p, C.displayName(kind), `Which card of ${them.name}?`, inPlay, 0, canHand ? "A card from their hand" : "")?.id ?? RANDOM_HAND_CARD;
+      }
+      const spare = t.hand.filter((c) => c.id !== card.id);
+      const extra = this.needsSecondCard(kind) ? spare[worstIndex(spare)].id : -1;
+      this.playCardNow(t.seat, card.id, target, targetCard, extra);
+    }
+    this.shotsThisTurn = shots;
+    this.turnLog.cuffs = cuffs;
+  }
+
+  // ===========================================================================
+  // Events: High Noon, A Fistful of Cards and Wild West Show
+  // ===========================================================================
+
+  /** Turns the next event card of a pile, if there is one, and does what it does at once. */
+  private reveal(pile: "main" | "west"): void {
+    const id = this.eventPile[pile].pop();
+    if (!id) return;
+    this.eventNow[pile] = id;
+    this.addLog(`Event: ${Ev.nameOf(id)}.`);
+    const round = [this.players[this.roundSeat], ...this.othersFrom(this.roundSeat)].filter((p) => p.alive);
+    switch (id) {
+      case Ev.DALTONS:
+        for (const p of round) {
+          const blue = [...p.takeableEquipment(), ...(p.weapon ? [p.weapon] : [])].filter((c) => this.isBlue(c.kind));
+          if (blue.length === 0) continue;
+          const card = this.chooseCard(p, "The Daltons", "Choose one of your cards in play to discard.", blue, worstIndex(blue))!;
+          this.toss(this.takeFromPlayer(p, card.id, p.seat)!);
+          this.addLog(`${p.name} discards the ${C.displayName(card.kind)} (The Daltons).`);
+        }
+        break;
+      case Ev.DOCTOR: {
+        const hurt = round.filter((p) => !p.ghost);
+        const least = Math.min(...hurt.map((p) => p.hp));
+        for (const p of hurt) {
+          if (p.hp !== least || p.hp >= p.maxHp) continue;
+          this.heal(p, 1);
+          this.addLog(`${p.name} regains 1 life point (The Doctor).`);
+        }
+        break;
+      }
+      case Ev.ROULETTE:
+        for (let i = 0; round.length > 0; i++) {
+          const p = round[i % round.length];
+          const cards = this.dodgeCards(p).filter((c) => c.kind !== C.CRATE);
+          const card = cards.length > 0 ? this.chooseCard(p, "Russian Roulette", "Discard a Mancato!, or lose 2 life points and end it.", cards, 0, "Lose 2 health") : null;
+          if (!card) {
+            this.addLog(`${p.name} has no Mancato! to discard and loses 2 life points (Russian Roulette).`);
+            this.damage(p, 2, -1);
+            break;
+          }
+          this.toss((this.takeCard(p.hand, card.id) ?? this.takeCard(p.equipment, card.id))!);
+          this.addLog(`${p.name} discards a ${C.displayName(card.kind)} (Russian Roulette).`);
+        }
+        break;
+      case Ev.HELENA: {
+        const flipped = this.judge(this.players[this.currentSeat], DRAW_HELENA);
+        if (!flipped || !this.judgmentGood(DRAW_HELENA, flipped)) break;
+        const mixed = round.filter((p) => p.role !== R.WARDEN && !p.ghost);
+        const roles = mixed.map((p) => p.role);
+        this.rng.shuffle(roles);
+        mixed.forEach((p, i) => {
+          p.role = roles[i];
+          p.revealed = false;
+        });
+        this.addLog("The roles of the players in play, except the Sheriff's, are dealt again (Helena Zontero). Look at yours!");
+        break;
+      }
+      case Ev.SHOW:
+        this.addLog("Everyone's goal is now to be the last one in play!");
+        break;
+    }
+  }
+
+  /** Whether an eliminated player gets this turn after all. */
+  private comesBack(p: PlayerState): boolean {
+    if (this.ev(Ev.GHOST_TOWN)) {
+      p.alive = true;
+      p.ghost = "town";
+      this.addLog(`${p.name} is back for one turn as a ghost (Ghost Town).`);
+      return true;
+    }
+    if (this.ev(Ev.DEAD_MAN) && this.firstOut === p.seat && !p.used.dead_man) {
+      this.returnToPlay(p, 2);
+      this.draw(p, 2);
+      this.addLog(`${p.name} comes back with 2 life points and 2 cards (Dead Man).`);
+      p.used.dead_man = true;
+      this.firstOut = -2; // Only once.
+      return true;
+    }
+    if (this.ev(Ev.BONE_ORCHARD)) {
+      const dead = this.players.filter((o) => !o.alive);
+      const other = dead[this.rng.range(0, dead.length - 1)];
+      [p.role, other.role] = [other.role, p.role];
+      this.returnToPlay(p, 1);
+      p.revealed = p.role === R.WARDEN;
+      this.addLog(`${p.name} is back in the game with 1 life point and a new role (Bone Orchard).`);
+      return true;
+    }
+    return false;
+  }
+
+  private returnToPlay(p: PlayerState, hp: number): void {
+    p.alive = true;
+    p.ghost = "";
+    p.hp = Math.min(hp, p.maxHp);
+  }
+
+  /** A ghost leaves the game again. Nobody has eliminated them: no rewards, and nothing for Vulture Sam. */
+  private vanish(p: PlayerState): void {
+    p.alive = false;
+    p.ghost = "";
+    for (const card of [...p.equipment]) {
+      if (!C.isGold(card.kind)) continue;
+      this.takeCard(p.equipment, card.id);
+      this.equipBottom(card);
+    }
+    this.discardEverything(p);
+    p.load = 0;
+    this.addLog(`${p.name}'s ghost leaves the game.`);
+  }
+
+  /** What happens at the start of a turn, before Dynamite and Jail. Returns true if the turn is already over. */
+  private startEffects(p: PlayerState): boolean {
+    if (p.character === Ch.GREYGORY_DECK && !this.ev(Ev.HANGOVER)) {
+      const names = p.deckChars.map(Ch.displayName).join(" and ");
+      if (p.deckChars.length === 0 || this.yes(p, "Greygory Deck", `You are ${names}. Draw two new characters?`, "Draw 2 new ones", "Keep them", false)) {
+        const free = Ch.BASE_IDS.filter((id) => !this.players.some((o) => o.character === id));
+        this.rng.shuffle(free);
+        p.deckChars = free.slice(0, 2);
+        this.addLog(`${p.name} has the abilities of ${p.deckChars.map(Ch.displayName).join(" and ")} (Greygory Deck).`);
+      }
+    }
+    if (this.ev(Ev.NEW_IDENTITY) && !p.ghost) {
+      const other = p.offers.find((id) => id !== p.character && !id.startsWith("legend_"));
+      if (other && !p.legend && this.yes(p, "New Identity", `Become ${Ch.displayName(other)}, with 2 life points? ${Ch.cardText(other)}`, `Become ${Ch.displayName(other)}`, `Stay ${Ch.displayName(p.character)}`, p.hp < 2)) {
+        this.addLog(`${p.name} was ${Ch.displayName(p.character)} and is now ${Ch.displayName(other)} (New Identity).`);
+        p.offers = [other, p.character];
+        p.character = other;
+        p.copied = "";
+        p.deckChars = [];
+        p.maxHp = Ch.baseHp(other) + (p.role === R.WARDEN ? 1 : 0);
+        p.hp = Math.min(2, p.maxHp);
+      }
+    }
+    if (this.ev(Ev.HIGH_NOON) && !p.ghost) {
+      this.addLog(`${p.name} loses 1 life point (High Noon).`);
+      this.damage(p, 1, -1);
+    }
+    if (this.ev(Ev.FISTFUL)) {
+      for (let n = p.hand.length; n > 0 && p.alive && !this.isOver(); n--) this.quickShot(-1, p.seat, "A Fistful of Cards");
+    }
+    if (this.isOver()) return true;
+    if (!p.alive) {
+      this.nextTurn(true);
+      return true;
+    }
+    if (this.ev(Ev.BLOOD_BROTHERS) && p.hp > 1 && !p.ghost) {
+      const hurt = this.aliveSeats().filter((o) => o !== p.seat && this.players[o].hp < this.players[o].maxHp && !this.players[o].ghost);
+      // Bots only help the Sheriff, and only when they can spare it.
+      const sheriff = hurt.includes(this.wardenSeat()) && p.role === R.DEPUTY && p.hp >= 3 && !this.freeForAll();
+      const options: ChoiceOption[] = [...hurt.map((seat) => ({ label: this.players[seat].name, seat })), { label: "No" }];
+      const to = hurt[this.choose(p, "Blood Brothers", "Lose 1 life point to give it to another player?", options, sheriff ? hurt.indexOf(this.wardenSeat()) : hurt.length)];
+      if (hurt.length > 0 && to !== undefined) {
+        this.damage(p, 1, p.seat, true);
+        this.heal(this.players[to], 1);
+        this.addLog(`${p.name} gives 1 life point to ${this.players[to].name} (Blood Brothers).`);
+      }
+    }
+    return false;
+  }
+
+  /** How many cards fewer the current player draws in phase 1. */
+  private drawCut(): number {
+    return (this.ev(Ev.THIRST) ? 1 : 0) + Number(this.turnLog.cut ?? 0);
+  }
+
+  /** What comes before drawing, or instead of it. Returns true when phase 1 is already settled. */
+  private beforeDraw(p: PlayerState): boolean {
+    if (this.ev(Ev.VALENTINE) && p.hand.length > 0) {
+      const n = p.hand.length;
+      this.toss(...p.hand.splice(0));
+      this.draw(p, n);
+      this.addLog(`${p.name} discards their hand and draws ${n} (Darling Valentine).`);
+    }
+    if (this.is(p, Ch.YOUL_GRINNER)) {
+      const mine = p.hand.length;
+      for (const o of this.othersFrom(p.seat)) {
+        if (o.hand.length <= mine) continue;
+        const card = this.chooseCard(o, "Youl Grinner", `You have more cards than ${p.name}: give him one.`, o.hand, worstIndex(o.hand))!;
+        p.hand.push(this.takeCard(o.hand, card.id)!);
+        this.addLog(`${o.name} gives a card to ${p.name} (Youl Grinner).`);
+      }
+    }
+    this.turnLog.had = p.hand.map((c) => c.id);
+    this.turnLog.mine_draw = this.ev(Ev.MINE) && this.discardPile.length > 0;
+    if (this.ev(Ev.HARD_LIQUOR) && p.hp < p.maxHp && !p.ghost && this.yes(p, "Hard Liquor", "Skip drawing to regain 1 life point?", "Regain 1 life point", "Draw as usual", p.hp === 1)) {
+      this.heal(p, 1);
+      this.addLog(`${p.name} skips drawing and regains 1 life point (Hard Liquor).`);
+      this.finishDraw(p, true);
+      return true;
+    }
+    if (this.ev(Ev.PEYOTE)) {
+      for (;;) {
+        const red = this.choose(p, "Peyote", "Is the next card red or black?", [{ label: "Red (Hearts, Diamonds)" }, { label: "Black (Clubs, Spades)" }], this.deck.length % 2) === 0;
+        const card = this.flip();
+        if (!card) break;
+        const right = red === ["hearts", "diamonds"].includes(this.suit(card));
+        this.addLog(`${p.name} says ${red ? "red" : "black"}: it is the ${this.cardLabel(card)} (Peyote).`);
+        if (!right) {
+          this.discardPile.push(card);
+          break;
+        }
+        p.hand.push(card);
+      }
+      this.finishDraw(p, true);
+      return true;
+    }
+    if (this.legendsOn && this.offerFeat(p, F.OREGON_TRAIL)) this.turnLog.cut = 1;
+    if (this.is(p, Ch.EVELYN_SHEBANG)) {
+      const most = Math.min(CARDS_PER_TURN - this.drawCut(), this.inRange(p.seat).length);
+      const give = most <= 0 ? 0 : this.choose(p, "Evelyn Shebang", "How many cards do you give up? For each, you shoot a BANG! at a different player.", Array.from({ length: most + 1 }, (_, i) => ({ label: i === 0 ? "None: draw as usual" : `${i}` })), 0);
+      const shot: number[] = [];
+      for (let i = 0; i < give && p.alive && !this.isOver(); i++) {
+        const targets = this.inRange(p.seat).filter((o) => !shot.includes(o));
+        const target = this.chooseSeat(p, "Evelyn Shebang", "Who do you shoot at?", targets);
+        if (target === -1) break;
+        shot.push(target);
+        this.noteHostility(p.seat, target);
+        this.quickShot(p.seat, target, "Evelyn Shebang");
+      }
+      this.turnLog.cut = Number(this.turnLog.cut ?? 0) + give;
+      if (this.isOver()) return true;
+      if (!p.alive) {
+        this.nextTurn(true);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** What comes right after drawing. */
+  private afterDraw(p: PlayerState): void {
+    const had: number[] = this.turnLog.had ?? [];
+    this.turnLog.mine = !!this.turnLog.mine_draw; // Their discards in phase 3 go on the deck.
+    this.turnLog.mine_draw = false;
+    const drawn = p.hand.filter((c) => !had.includes(c.id));
+    if (this.ev(Ev.LAW_WEST) && drawn.length >= 2) {
+      this.turnLog.must_play = drawn[1].id;
+      this.addLog(`${p.name} shows the ${C.displayName(drawn[1].kind)} (${this.cardLabel(drawn[1])}) and must play it if they can (Law of the West).`);
+    }
+    if (this.ev(Ev.HANDCUFFS)) {
+      const suits = ["hearts", "diamonds", "clubs", "spades"];
+      const count = (s: string) => p.hand.filter((c) => this.suit(c) === s && ![C.DODGE, C.SCHIVATA].includes(c.kind)).length;
+      const best = suits.reduce((a, b) => (count(b) > count(a) ? b : a));
+      this.turnLog.cuffs = suits[this.choose(p, "Handcuffs", "Name a suit: this turn you can only play cards of that suit.", suits.map((s) => ({ label: `${capitalize(s)} (${p.hand.filter((c) => this.suit(c) === s).length} in hand)` })), suits.indexOf(best))];
+      this.addLog(`${p.name} can only play ${capitalize(this.turnLog.cuffs)} this turn (Handcuffs).`);
+    }
+    if (this.ev(Ev.RANCH) && p.hand.length > 0) {
+      const gone: Card[] = [];
+      for (;;) {
+        const left = p.hand.filter((c) => !gone.includes(c));
+        if (left.length === 0) break;
+        const worst = worstIndex(left);
+        const card = this.chooseCard(p, "Ranch", `Choose cards to discard, then draw as many. Chosen: ${gone.length}.`, left, keepValue(left[worst].kind) <= 2 ? worst : left.length, gone.length > 0 ? `Discard ${gone.length} and draw ${gone.length}` : "Keep them all");
+        if (!card) break;
+        gone.push(card);
+      }
+      if (gone.length > 0) {
+        for (const card of gone) this.toss(this.takeCard(p.hand, card.id)!);
+        this.draw(p, gone.length);
+        this.addLog(`${p.name} discards ${gone.length} card${gone.length === 1 ? "" : "s"} and draws as many (Ranch).`);
+      }
+    }
+  }
+
+  /** Legends: a Feat that can only be done at one moment (as you draw, or as your turn ends) is offered then. */
+  private offerFeat(p: PlayerState, kind: string): boolean {
+    const f = this.revealedFeat(kind);
+    if (!f || this.turnLog.feat_done || !p.alive) return false;
+    if (!p.legend && (this.featTokens(f, p.seat) > 0 || p.fame < 1)) return false;
+    if (!this.yes(p, F.nameOf(kind), `${F.textOf(kind)} ${p.legend ? "Claim" : "Perform"} this Feat?`, p.legend ? "Claim it" : "Perform it", "No", kind === F.FEW_CARDS_MORE)) return false;
+    this.turnLog.offer = kind;
+    if (p.legend) {
+      const others = this.players.filter((o) => o.alive && o.legend && o.seat !== p.seat && (o.hp > 1 || this.is(p, Ch.LEGEND_SLAB_THE_KILLER))).map((o) => o.seat);
+      const target = others.length > 0 ? this.chooseSeat(p, F.nameOf(kind), "Which Legend loses 1 life point?", others, "Nobody") : -1;
+      this.featClaim(p.seat, { type: "", feat: kind, target });
+    } else this.featPerform(p.seat, { type: "", feat: kind });
+    this.turnLog.offer = "";
+    return true;
   }
 }

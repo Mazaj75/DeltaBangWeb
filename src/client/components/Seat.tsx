@@ -6,7 +6,8 @@
 import type { Card } from "../../shared/cards";
 import { Phase, type PublicPlayer, type View } from "../../shared/game";
 import * as R from "../../shared/roles";
-import { bulletArt, cardArt, cardName, characterName, faceArt, isBotName, playerName, ROLE_COLORS, ROLE_ICONS } from "../ui";
+import { LoadCount } from "./Cards";
+import { bulletArt, cardArt, cardName, characterName, faceArt, hasPortrait, isBotName, playerName, ROLE_COLORS, ROLE_ICONS } from "../ui";
 
 export interface Callout {
   text: string;
@@ -66,7 +67,7 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
         </div>
       ) : null}
       <div className="seat-head">
-        <div className="avatar">{player.character ? <img src={faceArt(player.character)} alt="" draggable={false} /> : <span>?</span>}</div>
+        <div className="avatar">{player.character ? <img src={faceArt(player.character)} className={hasPortrait(player.character) ? "" : "from-card"} alt="" draggable={false} /> : <span>?</span>}</div>
         <div className="seat-names">
           <div className="seat-name">
             {playerName(player.name)}
@@ -85,10 +86,11 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
         </div>
       </div>
       <div className="seat-row">
-        <Health hp={player.hp} max={player.max_hp} alive={player.alive} />
+        {player.ghost ? <span className="health ghost-label" title="A ghost can't gain or lose life points">GHOST</span> : <Health hp={player.hp} max={player.max_hp} alive={player.alive} />}
         <span className="seat-stats">
           {view.gold_rush ? <span className="gold-count" title="Gold nuggets">◆{player.gold}</span> : null}
           {view.legends_on ? <span className="fame" title={player.legend ? "A Legend" : "Fame tokens"}>{player.legend ? "★ Legend" : `☆${player.fame}`}</span> : null}
+          {view.armed && player.load > 0 ? <LoadCount load={player.load} /> : null}
           <span title="Cards in hand">{player.hand_count} card{player.hand_count === 1 ? "" : "s"}</span>
           {!me && player.alive && view.players[view.my_seat]?.alive ? (
             phone ? <span className="dist-badge" title="Distance from you">↔ {player.distance}</span> : <span title="Distance from you">dist {player.distance}</span>
@@ -110,6 +112,7 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
               }}
             >
               <img src={cardArt(card.kind)} alt={cardName(card.kind)} draggable={false} />
+              {card.load !== undefined ? <LoadCount load={card.load} /> : null}
             </button>
           ))}
         </div>

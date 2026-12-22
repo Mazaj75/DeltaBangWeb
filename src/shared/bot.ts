@@ -7,51 +7,25 @@
 import * as C from "./cards";
 import * as Ch from "./characters";
 import * as F from "./feats";
-import * as R from "./roles";
 import { GameState, Phase, REASON_EMPORIO, RANDOM_HAND_CARD, type Action, type PlayerState } from "./game";
 import type { Card } from "./cards";
-
-/** How much a bot wants to keep a card when it must discard (higher = keep). */
-const KEEP_VALUE: Record<string, number> = {
-  [C.DODGE]: 9,
-  [C.TONIC]: 8,
-  [C.JAIL]: 1,
-  [C.DYNAMITE]: 1,
-  [C.SHOT]: 7,
-  [C.VOLLEY]: 6,
-  [C.STAMPEDE]: 6,
-  [C.STANDOFF]: 5,
-  [C.HEIST]: 5,
-  [C.WAGON]: 5,
-  [C.MUSTANG]: 4,
-  [C.BARREL]: 5,
-  [C.HIDEOUT]: 4,
-  [C.BINOCULAR]: 4,
-  [C.SOMBRERO]: 5,
-  [C.DERRINGER]: 4,
-  [C.PONY_EXPRESS]: 4,
-  [C.EMPORIO]: 5,
-  [C.SABOTAGE]: 4,
-  [C.STAGECOACH]: 4,
-  [C.SCOPE]: 3,
-  [C.LONG_RIFLE]: 3,
-  [C.RIFLE]: 3,
-  [C.REPEATER]: 3,
-  [C.CARBINE]: 2,
-  [C.SALOON]: 2,
-};
+import { keepValue, pickEnemy, worstIndex } from "./sense";
+import * as R from "./roles";
 
 /** Order in which a bot tries to play its cards during its turn. */
 const PLAY_ORDER = [
-  C.LONG_RIFLE, C.RIFLE, C.CARBINE, C.REPEATER,
+  C.LONG_RIFLE, C.RIFLE, C.CARBINE, C.REPEATER, C.BIG_FIFTY, C.THUNDERER, C.BUNTLINE, C.SHOTGUN, C.LEMAT, C.DOUBLE_BARREL,
+  C.CRATE, C.BEER_KEG, C.ACE_SLEEVE, C.BANDOLIER, C.WHIP, C.LOCK_PICK, C.TUMBLEWEED, C.BELL_TOWER, C.RELOADING, C.RUST,
   C.MUSTANG, C.SCOPE, C.BARREL, C.EMPORIO, C.JAIL,
   C.HIDEOUT, C.BINOCULAR, C.SOMBRERO, C.TEN_GALLON_HAT, C.IRON_PLATE, C.BIBLE,
   C.PONY_EXPRESS, C.CANTEEN, C.HOWITZER, C.CONESTOGA, C.CAN_CAN, C.DERRINGER, C.KNIFE, C.PEPPERBOX, C.BUFFALO_RIFLE,
-  C.WAGON, C.STAGECOACH,
-  C.TONIC, C.SALOON,
-  C.HEIST, C.SABOTAGE,
+  C.WAGON, C.STAGECOACH, C.CARAVAN,
+  C.TONIC, C.SALOON, C.LAST_CALL, C.NIP,
+  C.GHOST, C.BOUNTY, C.RATTLESNAKE, C.BOMB,
+  C.HEIST, C.SABOTAGE, C.SQUAW,
+  C.POKER, C.TORNADO, C.BANDIDOS,
   C.VOLLEY, C.STAMPEDE, C.STANDOFF,
-  C.PUNCH, C.SHOT,
+  C.PUNCH, C.TOMAHAWK, C.FLINTLOCK, C.QUICK_SHOT, C.ARROW, C.AIM, C.FANNING, C.SHOT,
 ];
 
 /** Returns a legal action for `seat`, which must be the seat that acts next. */
@@ -84,7 +58,7 @@ function chooseDraw(state: GameState, seat: number): Action {
     const choice = state.getDrawChoices(seat).find((c) => c.type === "vera_copy");
     if (choice) return choice;
   }
-  switch (state.abilityOf(me)) {
+  switch (state.drawAbility(me)) {
     case Ch.DUTCH_WILL: {
       let worstId = me.dutchIds[0];
       for (const card of me.hand) {
@@ -155,9 +129,11 @@ function choosePlay(state: GameState, seat: number): Action {
     const target = pickEnemy(state, seat, mode.targets);
     if (target !== -1) return { ...mode.action, target, target_card: mode.choice ? pickCardToTake(state, target) : RANDOM_HAND_CARD };
   }
+  const extra = chooseExtra(state, seat);
+  if (extra) return extra;
 
   // Chuck Wengam: losing a point to draw two is worth it while he is healthy.
-  if (state.abilityOf(me) === Ch.CHUCK_WENGAM && me.hp >= 3) return { type: "chuck_draw" };
+  if (state.is(me, Ch.CHUCK_WENGAM) && me.hp >= 3) return { type: "chuck_draw" };
   // Sid Ketchum: trade two weak cards for a point of health.
   if (state.canSidHeal(seat) && me.hand.length >= 3) {
     const weakest = weakestCards(me.hand, 2);
@@ -168,18 +144,70 @@ function choosePlay(state: GameState, seat: number): Action {
     for (const card of me.hand) {
       if (state.playKindOf(seat, card) !== kind || !(card.id in options)) continue;
       if (!worthPlaying(state, seat, kind)) continue;
+      if (state.turnLog.cuffs && state.suit(card) !== state.turnLog.cuffs) continue;
       const targets = options[card.id];
+      if (kind === C.GHOST) {
+        const friend = targets.find((t) => sameSide(me, state.players[t]));
+        if (friend === undefined || state.freeForAll()) continue;
+        return { type: "play", card_id: card.id, target: friend };
+      }
       if (targets.length === 0) return { type: "play", card_id: card.id };
       const target = pickEnemy(state, seat, targets);
       if (target === -1) continue;
-      return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target) };
+      const pair = kind === C.AIM ? { extra_card_id: me.hand.find((c) => c.kind === C.SHOT)!.id } : {};
+      return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW), ...pair };
     }
   }
-  return chooseFeat(state, seat) ?? { type: "end_turn" };
+  return forcedPlay(state, seat) ?? chooseFeat(state, seat) ?? { type: "end_turn" };
+}
+
+/** Law of the West: a card that must be played, even if the bot would rather not. */
+function forcedPlay(state: GameState, seat: number): Action | null {
+  const card = state.mustPlay();
+  if (!card) return null;
+  const me = state.players[seat];
+  const targets = state.getOptions(seat)[card.id] ?? [];
+  const kind = state.playKindOf(seat, card);
+  const spare = me.hand.filter((c) => c.id !== card.id && (kind !== C.AIM || c.kind === C.SHOT));
+  const pair = state.needsSecondCard(kind) ? { extra_card_id: spare[worstIndex(spare)].id } : {};
+  if (targets.length === 0) return { type: "play", card_id: card.id, ...pair };
+  const enemy = pickEnemy(state, seat, targets);
+  const target = enemy !== -1 ? enemy : targets.find((t) => t !== state.wardenSeat()) ?? targets[0];
+  return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW), ...pair };
+}
+
+function sameSide(a: PlayerState, b: PlayerState): boolean {
+  const law = (role: string) => role === R.WARDEN || role === R.DEPUTY;
+  return (law(a.role) && law(b.role)) || (a.role === R.BANDIT && b.role === R.BANDIT);
+}
+
+/** The expansions' abilities and orange cards a bot uses, when they help. */
+const EXTRAS = ["load_beer_keg", "load_ace_sleeve", "frankie", "ringo", "bass", "flint", "load_lock_pick", "load_whip", "load_bandolier", "flower", "mexicali", "der_spot", "repeat", "any_bang"];
+
+function chooseExtra(state: GameState, seat: number): Action | null {
+  const me = state.players[seat];
+  const modes = state.getModes(seat);
+  for (const id of EXTRAS) {
+    const mode = modes.find((m) => m.id === id);
+    if (!mode) continue;
+    const cards = me.hand.filter((c) => mode.cards.includes(c.id));
+    const worst = cards.length > 0 ? cards[worstIndex(cards)] : null;
+    if ((id === "bass" || id === "flint") && worst && keepValue(worst.kind) > 4) continue;
+    if (id === "bass" && state.dangerousOf(me).length === 0 && me.load >= 2) continue;
+    // A real BANG! card comes first; giving up a good card for one isn't worth it.
+    if (id === "any_bang" && (me.hand.some((c) => c.kind === C.SHOT) || !worst || keepValue(worst.kind) > 5)) continue;
+    if (id === "load_bandolier" && (state.canShootAgain(seat) || !me.hand.some((c) => c.kind === C.SHOT))) continue;
+    const card = worst ? { card_id: worst.id } : {};
+    if (!mode.aim) return { ...mode.action, ...card };
+    const immune = (t: number) => id === "any_bang" && worst !== null && state.suit(worst) === "diamonds" && state.diamondShield(state.players[t]);
+    const target = pickEnemy(state, seat, mode.targets.filter((t) => !immune(t)));
+    if (target !== -1) return { ...mode.action, ...card, target, target_card: mode.choice ? pickCardToTake(state, target, mode.in_play) : RANDOM_HAND_CARD };
+  }
+  return null;
 }
 
 /** Feats a bot does whenever it can: they cost nothing, or little. */
-const EASY_FEATS = [F.WILHELM, F.OLD_WEST_GANG, F.QUICK_DEATH, F.THREE_FIFTEEN];
+const EASY_FEATS = [F.WILHELM, F.OLD_WEST_GANG, F.QUICK_DEATH, F.THREE_FIFTEEN, F.SCRUGS_BALLAD, F.WOUNDED_PRIDE];
 
 /** Legends, at the end of the turn: perform or claim an easy Feat, otherwise boast. */
 function chooseFeat(state: GameState, seat: number): Action | null {
@@ -199,96 +227,20 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
     if (kind === C.REPEATER) return me.weapon === null;
     return C.weaponRange(kind) > state.weaponRange(seat);
   }
-  if (kind === C.SALOON || kind === C.TONIC) return me.hp < me.maxHp;
+  if ([C.SALOON, C.TONIC, C.LAST_CALL, C.NIP].includes(kind)) return me.hp < me.maxHp;
+  if (kind === C.RUST) return state.players.some((p) => p.seat !== seat && p.alive && state.pool(p) > 0);
   return true;
 }
 
-/**
- * Chooses who to attack among `targets`, or -1 to hold fire. Bots only know what a person at
- * the table would know: the Sheriff's role, the roles of dead players, and who has attacked
- * whom so far (state.hostility). So, like real players:
- * - the Sheriff and Deputies don't shoot blindly in the first round; they go after players who
- *   have attacked the Sheriff (or them), and only later pick someone when nobody has shown
- *   their hand. A lone lawman (the only Deputy, or a Sheriff with no Deputies) knows everyone
- *   else is an enemy and shoots freely, but in the first round makes one targeted attack at
- *   most, and not at anyone his Gatling!/Indiani! already wounded that turn;
- * - Outlaws go for the Sheriff, then for whoever defends him;
- * - the Renegade lies low in the first round, then thins out everyone but the Sheriff;
- * - everyone holds a grudge against whoever attacked them;
- * - ties are broken differently each turn, so one seat isn't picked over and over.
- */
-function pickEnemy(state: GameState, seat: number, targets: number[]): number {
-  const me = state.players[seat];
-  const warden = state.wardenSeat();
-  const hostile = (from: number, to: number) => state.hostility[from]?.[to] ?? 0;
-  const firstRound = state.turnNumber <= state.players.length;
-  // How much `t` has acted against the Sheriff, and for him (attacking his attackers).
-  const againstLaw = (t: number) => hostile(t, warden);
-  const forLaw = (t: number) =>
-    state.players.reduce((sum, _p, other) => sum + (againstLaw(other) > 0 ? hostile(t, other) : 0), 0);
-
-  const lawful = me.role === R.WARDEN || me.role === R.DEPUTY;
-  const scored: [number, number][] = [];
-  for (const t of targets) {
-    const them = state.players[t];
-    if (!them.alive || t === seat) continue;
-    const known = t === warden ? R.WARDEN : "";
-    let score = 2 * hostile(t, seat); // a grudge
-    if (lawful) {
-      if (known === R.WARDEN) continue; // never shoot the Sheriff
-      score += (me.role === R.WARDEN ? 3 : 1.5) * againstLaw(t) - forLaw(t);
-      // A lone lawman knows everyone but the Sheriff is against him, so he shoots freely, but
-      // in the first round he wounds at most one player, once.
-      if (isLoneLawman(state, seat)) {
-        if (firstRound && attacksThisRound(state, seat) > 0) continue;
-        // ...and doesn't shoot someone his Gatling! or Indiani! already wounded this turn.
-        if (firstRound && woundedByMeThisTurn(state, seat).includes(t)) continue;
-        score += 1;
-      } else if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
-    } else if (me.role === R.BANDIT) {
-      if (known === R.WARDEN) score += 6 + (them.maxHp - them.hp);
-      else score += 2 * forLaw(t) - 2 * againstLaw(t);
-      // Fellow attackers of the Sheriff are probably fellow Outlaws: leave them alone.
-      if (known !== R.WARDEN && againstLaw(t) > 0 && hostile(t, seat) === 0) continue;
-    } else {
-      // Renegade: thin out the others, keep the Sheriff for last, and don't start fights in
-      // the first round.
-      if (known === R.WARDEN && state.aliveCount() > 2) continue;
-      if (score <= 0 && firstRound) continue;
-      score += 1;
-    }
-    // Finishing off a wounded enemy is worth a little, but not enough to gang up for no reason.
-    score += (them.maxHp - them.hp) * 0.25;
-    scored.push([t, score]);
-  }
-  if (scored.length === 0) return -1;
-  const top = Math.max(...scored.map(([, sc]) => sc));
-  const best = scored.filter(([, sc]) => top - sc < 0.5).map(([t]) => t);
-  return best[(state.turnNumber * 7 + seat * 3) % best.length];
-}
-
-/** The only Deputy in the game, or a Sheriff with no Deputies: everyone else is an enemy. */
-function isLoneLawman(state: GameState, seat: number): boolean {
-  const role = state.players[seat].role;
-  const deputies = state.players.filter((p) => p.role === R.DEPUTY).length;
-  return (role === R.DEPUTY && deputies === 1) || (role === R.WARDEN && deputies === 0);
-}
-
-/** How many targeted attacks this bot has made so far (they all count in the first round). */
-function attacksThisRound(state: GameState, seat: number): number {
-  return (state.hostility[seat] ?? []).reduce((a, b) => a + b, 0);
-}
-
-/** Players this bot has wounded during its current turn (by any card). */
-function woundedByMeThisTurn(state: GameState, seat: number): number[] {
-  return state.currentSeat === seat ? (state.turnLog.hits ?? []) : [];
-}
-
 /** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */
-function pickCardToTake(state: GameState, target: number): number {
+function pickCardToTake(state: GameState, target: number, inPlayOnly = false): number {
   const them = state.players[target];
   if (them.weapon) return them.weapon.id;
-  const eq = them.takeableEquipment();
+  // Not what only hurts them.
+  const bad = [C.JAIL, C.DYNAMITE, C.RATTLESNAKE, C.BOMB, C.BOUNTY];
+  const all = them.takeableEquipment();
+  const good = all.filter((c) => !bad.includes(c.kind));
+  const eq = good.length > 0 ? good : inPlayOnly || them.hand.length === 0 ? all : [];
   if (eq.length > 0) return eq[0].id;
   return RANDOM_HAND_CARD;
 }
@@ -299,8 +251,4 @@ function findKindById(hand: Card[], id: number): string {
 
 function weakestCards(hand: Card[], count: number): Card[] {
   return [...hand].sort((a, b) => keepValue(a.kind) - keepValue(b.kind)).slice(0, count);
-}
-
-function keepValue(kind: string): number {
-  return KEEP_VALUE[kind] ?? 1;
 }

@@ -44,6 +44,33 @@ export const DOC_HOLYDAY = "doc_holyday";
 export const JOSE_DELGADO = "jose_delgado";
 export const PAT_BRENNAN = "pat_brennan";
 export const VERA_CUSTER = "vera_custer";
+// Wild West Show
+export const BIG_SPENCER = "big_spencer";
+export const FLINT_WESTWOOD = "flint_westwood";
+export const GARY_LOOTER = "gary_looter";
+export const GREYGORY_DECK = "greygory_deck";
+export const JOHN_PAIN = "john_pain";
+export const LEE_VAN_KLIFF = "lee_van_kliff";
+export const TEREN_KILL = "teren_kill";
+export const YOUL_GRINNER = "youl_grinner";
+// The Valley of Shadows
+export const BLACK_FLOWER = "black_flower";
+export const COLORADO_BILL = "colorado_bill";
+export const DER_SPOT = "der_spot";
+export const EVELYN_SHEBANG = "evelyn_shebang";
+export const HENRY_BLOCK = "henry_block";
+export const LEMONADE_JIM = "lemonade_jim";
+export const MICK_DEFENDER = "mick_defender";
+export const TUCO_FRANZISKANER = "tuco_franziskaner";
+// Armed & Dangerous
+export const AL_PREACHER = "al_preacher";
+export const BASS_GREEVES = "bass_greeves";
+export const BLOODY_MARY = "bloody_mary";
+export const FRANKIE_CANTON = "frankie_canton";
+export const JULIE_CUTTER = "julie_cutter";
+export const MEXICALI_KID = "mexicali_kid";
+export const MS_ABIGAIL = "ms_abigail";
+export const RED_RINGO = "red_ringo";
 // Legends
 export const LEGEND_BART_CASSIDY = "legend_bart_cassidy";
 export const LEGEND_BLACK_JACK = "legend_black_jack";
@@ -77,6 +104,16 @@ export const DODGE_CITY_PLAYABLE = [
   SEAN_MALLORY, TEQUILA_JOE, CHUCK_WENGAM, DOC_HOLYDAY, JOSE_DELGADO, PAT_BRENNAN, VERA_CUSTER,
 ];
 
+/** The characters each expansion adds to the base game's. */
+export const SET_CHARACTERS: Record<string, string[]> = {
+  base: BASE_IDS,
+  dodge_city: DODGE_CITY_PLAYABLE,
+  gold_rush: GOLD_RUSH_IDS,
+  wild_west: [BIG_SPENCER, FLINT_WESTWOOD, GARY_LOOTER, GREYGORY_DECK, JOHN_PAIN, LEE_VAN_KLIFF, TEREN_KILL, YOUL_GRINNER],
+  valley: [BLACK_FLOWER, COLORADO_BILL, DER_SPOT, EVELYN_SHEBANG, HENRY_BLOCK, LEMONADE_JIM, MICK_DEFENDER, TUCO_FRANZISKANER],
+  armed: [AL_PREACHER, BASS_GREEVES, BLOODY_MARY, FRANKIE_CANTON, JULIE_CUTTER, MEXICALI_KID, MS_ABIGAIL, RED_RINGO],
+};
+
 /** How many characters each player is offered at the start. */
 export const OFFERS_PER_PLAYER = 2;
 
@@ -92,12 +129,7 @@ export function ids(): string[] {
 export function pool(sets: string[]): string[] {
   // Legends is played with its own 16 characters: the base ones, with a Legend side.
   if (sets.includes("legends")) return [...BASE_IDS];
-  return Object.keys(CHARACTERS).filter(
-    (id) =>
-      BASE_IDS.includes(id) ||
-      (sets.includes("dodge_city") && DODGE_CITY_PLAYABLE.includes(id)) ||
-      (sets.includes("gold_rush") && GOLD_RUSH_IDS.includes(id)),
-  );
+  return ["base", ...sets.filter((s) => s !== "base")].flatMap((s) => SET_CHARACTERS[s] ?? []);
 }
 
 function info(id: string) {

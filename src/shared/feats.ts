@@ -1,5 +1,4 @@
 // Legends: the Feat cards the engine can perform, boast about and claim. Port of feats.gd.
-// Feats that need rules the engine does not model yet are listed in NOT_BUILT and kept out of the deck.
 
 export const BORDERLANDS = "borderlands"; // Discard your entire hand (even if it is empty).
 export const BOTTLENECK = "bottleneck"; // Discard a Birra.
@@ -12,12 +11,18 @@ export const OLD_WEST_GANG = "old_west_gang"; // Hit 2 or more players this turn
 export const QUICK_DEATH = "quick_death"; // Hit another player at full life with a BANG!
 export const THREE_FIFTEEN = "three_fifteen"; // Make another player do a "Draw!".
 
+export const FIFTY_GUNS = "fifty_guns"; // Take or discard a weapon.
+export const GOOD_COMPANY = "good_company"; // Discard a card and play one with the same name.
+export const OREGON_TRAIL = "oregon_trail"; // Don't draw the first card of your draw phase.
+export const FEW_CARDS_MORE = "few_cards_more"; // Discard an excess card at the end of your turn.
+export const WOUNDED_PRIDE = "wounded_pride"; // Another player makes one of your BANG! cards miss.
+export const SCRUGS_BALLAD = "scrugs_ballad"; // Lose a Duello!
+
 export const ALL = [
   BORDERLANDS, BOTTLENECK, LAST_HERO, CHUCK_A_LUCK, MAN_NO_NAME,
   THOUSAND_WAYS, WILHELM, OLD_WEST_GANG, QUICK_DEATH, THREE_FIFTEEN,
+  FIFTY_GUNS, GOOD_COMPANY, OREGON_TRAIL, FEW_CARDS_MORE, WOUNDED_PRIDE, SCRUGS_BALLAD,
 ];
-
-export const NOT_BUILT = ["fifty_guns", "good_company", "oregon_trail", "few_cards_more", "wounded_pride", "scrugs_ballad"];
 
 export const NAMES: Record<string, string> = {
   borderlands: "Borderlands",
@@ -48,6 +53,12 @@ export const TEXTS: Record<string, string> = {
   wilhelm: "Play a BANG! card at distance 2 or more.",
   old_west_gang: "Hit 2 or more players in the same turn.",
   quick_death: "Hit another player at full life using a BANG! card.",
+  fifty_guns: "Take or discard a weapon.",
+  good_company: "Play a card and discard another one with the same name.",
+  oregon_trail: "In your draw phase, do not draw the first card.",
+  few_cards_more: "Discard at least 1 excess card at the end of your turn.",
+  wounded_pride: "Another player causes one of your BANG! cards to miss.",
+  scrugs_ballad: "Lose a Duello!",
   three_fifteen: 'Do or make another player do a "Draw!" (even at the start of your turn).',
 };
 

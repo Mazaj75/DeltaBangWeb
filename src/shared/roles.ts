@@ -84,7 +84,8 @@ export function lineupFor(count: number, dodgeCity: boolean): string[] {
 }
 
 /** Whether a role is on the winning team. */
-export function isWinner(role: string, team: string): boolean {
+export function isWinner(role: string, team: string, seat = -1): boolean {
+  if (team.startsWith("seat:")) return team === `seat:${seat}`; // Wild West Show: the last one in play.
   if (team === role) return true; // A solo winner (3 players) wins alone.
   switch (team) {
     case TEAM_LAW:

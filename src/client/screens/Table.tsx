@@ -11,8 +11,9 @@ import type { Card } from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import * as R from "../../shared/roles";
 import * as F from "../../shared/feats";
-import { DRAW_DON_BELL, DRAW_JOURDONNAIS, JAIL_HEART, Phase, REASON_TOLL, REASON_BRAWL, REASON_EMPORIO, REASON_SHOT, REASON_STAMPEDE, REASON_STANDOFF, REASON_VOLLEY, RANDOM_HAND_CARD, type Action, type Mode, type View } from "../../shared/game";
-import { CardBack, CardFace, CharacterCard, RoleCard } from "../components/Cards";
+import * as Ev from "../../shared/events";
+import { CHOICE, DRAW_COLORADO, DRAW_DON_BELL, DRAW_HELENA, DRAW_JOURDONNAIS, DRAW_JULIE, DRAW_TEREN, DRAW_VENDETTA, drawFor, JAIL_HEART, Phase, REASON_TOLL, REASON_BRAWL, REASON_EMPORIO, REASON_SHOT, REASON_STAMPEDE, REASON_STANDOFF, REASON_VOLLEY, RANDOM_HAND_CARD, type Action, type Mode, type View } from "../../shared/game";
+import { CardBack, CardFace, CharacterCard, EventCard, RoleCard } from "../components/Cards";
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { Seat, type Callout } from "../components/Seat";
@@ -28,6 +29,8 @@ interface Status {
   playable?: boolean;
   /** The action that takes one of `cards` (General Store by default). */
   take?: string;
+  /** What to write under each of `cards`, when the name on the card is not enough. */
+  labels?: string[];
 }
 
 type Pop =
@@ -36,6 +39,7 @@ type Pop =
   | { kind: "leave" }
   | { kind: "card"; card: Card; seat: number }
   | { kind: "character"; seat: number }
+  | { kind: "event"; id: string }
   | { kind: "identity"; which: "role" | "character" }
   | { kind: "pick" }
   | { kind: "results" }
@@ -44,8 +48,10 @@ type Pop =
 const HISTORY_LIMIT = 300;
 const FEED_SIZE = 3;
 
-const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME].includes(kind);
-const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME].includes(kind);
+const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME, C.AIM].includes(kind);
+/** Whether `card` can go along with a card that needs a second one: Aim takes a BANG! card. */
+const fitsWith = (kind: string, card: Card) => kind !== C.AIM || card.kind === C.SHOT;
+const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW].includes(kind);
 
 export function Table({ view, send, onLeave, error, tableCode, online }: {
   view: View;
@@ -239,17 +245,20 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   /** The mode still needs one of my cards. */
   const modeWantsCard = mode !== null && mode.cards.length > 1 && modeCard === -1;
   const aiming = mode !== null || selected !== null;
+  /** Only cards in front of a player will do, not one from their hand. */
+  const onlyInPlay = mode ? !!mode.in_play : selected?.kind === C.SQUAW;
   const aimsAtCards = mode ? mode.choice : selected !== null && needsCardChoice(selected.kind);
   const startMode = (m: Mode) => {
     cancelSelection();
-    if (!m.aim) return doSend(m.action);
+    if (!m.aim && m.cards.length <= 1) return doSend(m.cards.length === 1 ? { ...m.action, card_id: m.cards[0] } : m.action);
     setMode(m);
     if (m.cards.length === 1) setModeCard(m.cards[0]);
   };
 
   const onCardPressed = (card: Card) => {
     if (mode) {
-      if (mode.cards.length > 1 && mode.cards.includes(card.id)) setModeCard(card.id === modeCard ? -1 : card.id);
+      if (!mode.aim && mode.cards.includes(card.id)) doSend({ ...mode.action, card_id: card.id });
+      else if (mode.cards.length > 1 && mode.cards.includes(card.id)) setModeCard(card.id === modeCard ? -1 : card.id);
       else cancelSelection();
       return;
     }
@@ -263,6 +272,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     }
     // Brawl, Tequila, Whisky, Springfield, Rag Time: the card discarded along with the one being played.
     if (selected && selectedExtra === -1 && needsExtra(selected.kind) && card.id !== selected.id) {
+      if (!fitsWith(selected.kind, card)) return setToast(`${cardName(selected.kind)} goes with a ${cardName(C.SHOT)} card.`);
       setSelectedExtra(card.id);
       if (C.targetingOf(selected.kind) === "none") {
         doSend({ type: "play", card_id: selected.id, extra_card_id: card.id });
@@ -302,6 +312,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     }
   };
 
+  const ask = view.phase === Phase.FLIP && myMove ? view.flip?.ask : undefined;
+  const answer = (index: number) => doSend({ type: "choose_flip", card_id: index });
   const readyToAim = mode ? !modeWantsCard : selected !== null && !(needsExtra(selected.kind) && selectedExtra === -1);
   const sendAt = (seat: number, targetCard = RANDOM_HAND_CARD) => {
     if (mode) doSend({ ...mode.action, ...(modeCard !== -1 ? { card_id: modeCard } : {}), target: seat, target_card: targetCard });
@@ -316,7 +328,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   // Panico!, Cat Balou and the like, straight on the table: a card in front of a player is
   // that card, anywhere else on the player is a random card from their hand.
   const onSeatTapped = (seat: number) => {
-    if (readyToAim && aimsAtCards && players[seat].hand_count > 0) sendAt(seat);
+    if (ask) return answer(ask.options.findIndex((o) => o.seat === seat));
+    if (readyToAim && aimsAtCards && !onlyInPlay && players[seat].hand_count > 0) sendAt(seat);
     else onTarget(seat); // An empty hand leaves only the cards in play: the buttons list them.
   };
   const onSeatCardTapped = (seat: number, card: Card) => {
@@ -333,6 +346,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
 
   // Seats you can aim the selected card at.
   const targets = useMemo<number[]>(() => {
+    if (ask) return ask.options.flatMap((o) => (o.seat === undefined ? [] : [o.seat]));
     if (mode && selectedTarget === -1 && myMove && view.phase === Phase.PLAY) return modeWantsCard ? [] : mode.targets;
     if (!selected || selectedTarget !== -1 || !myMove || view.phase !== Phase.PLAY) return [];
     if (needsExtra(selected.kind) && selectedExtra === -1) return [];
@@ -347,8 +361,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     const make = (head: string, body: string, mood: Mood): Status => ({ head, body, mood });
     switch (view.phase) {
       case Phase.GAME_OVER: {
-        const won = R.isWinner(me.role, view.winners);
-        return make(won ? "Victory!" : "Defeat", `${R.winText(view.winners)}.`, won ? "win" : "lose");
+        const won = R.isWinner(me.role, view.winners, mySeat);
+        return make(won ? "Victory!" : "Defeat", `${view.winners.startsWith("seat:") ? `${players[Number(view.winners.slice(5))] ? name(Number(view.winners.slice(5))) : "Nobody"} is the last one in play` : R.winText(view.winners)}.`, won ? "win" : "lose");
       }
       case Phase.CHOOSE_CHARACTER: {
         if (view.offers.length > 0) return make("Choose your character", "Pick one of your two characters to start. Everyone picks at the same time.", "you");
@@ -360,13 +374,18 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         if (myMove) return make("Draw your cards", "Pick how you draw.", "you");
         return make(`${name(view.current_seat)} is drawing`, "", "neutral");
       case Phase.FLIP: {
-        const { seat, kind, cards } = view.flip!;
+        const { seat, kind, cards, ask: question } = view.flip!;
+        if (kind === CHOICE) {
+          if (seat !== mySeat) return make(`${name(seat)} is choosing`, question?.title ?? "", "neutral");
+          const shown = question!.options.filter((o) => o.card);
+          return { head: cleanText(question!.title), body: cleanText(question!.body), mood: question!.title === "You're shot at!" ? "danger" : "you", cards: shown.map((o) => o.card!), playable: true, take: CHOICE, labels: shown.map((o) => (o.label === cardName(o.card!.kind) ? "" : o.label)) };
+        }
         if (kind === JAIL_HEART) {
           return seat === mySeat
             ? { head: "You are in Jail", body: "Discard a Heart to get out, or draw!", mood: "you", cards, playable: true, take: "choose_flip" }
             : { head: `${name(seat)} is in Jail`, body: "Discarding a Heart, or drawing?", mood: "neutral" };
         }
-        const why = kind === C.JAIL ? "a Heart escapes from Jail" : kind === C.DYNAMITE ? "Spades 2 to 9 explode" : kind === DRAW_DON_BELL ? "Hearts or Diamonds give an extra turn" : kind === DRAW_JOURDONNAIS ? "J, Q, K or A ignores the card" : "a Heart makes the BANG! miss";
+        const why = DRAW_GOALS[kind] ?? "a Heart makes the BANG! miss";
         return seat === mySeat
           ? { head: `Draw! for ${drawFor(kind)}`, body: `Choose a card: ${why}.`, mood: "you", cards, playable: true, take: "choose_flip" }
           : { head: `Draw! for ${drawFor(kind)}`, body: `${name(seat)} is choosing a card.`, mood: "neutral", cards };
@@ -390,11 +409,12 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     if (mode) {
       if (modeWantsCard) return make(mode.label, "Tap the card to use for it.", "you");
       if (selectedTarget !== -1) return make("Pick a card", `Which of ${name(selectedTarget)}'s cards?`, "you");
-      return make(mode.label, mode.choice ? "Tap a card in front of a player, or the player for a random card from their hand." : "Tap a glowing seat.", "you");
+      return make(mode.label, onlyInPlay ? "Tap a card in front of a player." : mode.choice ? "Tap a card in front of a player, or the player for a random card from their hand." : "Tap a glowing seat.", "you");
     }
     if (selected) {
       const cn = cardName(selected.kind);
       if (selectedExtra === -1 && needsExtra(selected.kind)) return make("Pick a second card", `It goes with the ${cn}: tap a card to discard.`, "you");
+      if (selectedTarget === -1 && onlyInPlay) return make(cn, "Tap a card in front of a player.", "you");
       if (selectedTarget === -1 && needsCardChoice(selected.kind)) return make(cn, "Tap a card in front of a player, or the player for a random card from their hand.", "you");
       if (selectedTarget === -1) return make("Pick a target", `${cn}: tap a glowing seat, or tap the card again to put it back.`, "you");
       return make("Pick a card", `Which of ${name(selectedTarget)}'s cards? Tap ${cn} again to put it back.`, "you");
@@ -458,7 +478,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       return <span className="muted">Waiting for {name(view.actor_seat)}…</span>;
     }
     let text = "Tap a glowing card.";
-    if (view.phase === Phase.FLIP) text = "Choose one of the flipped cards.";
+    if (view.phase === Phase.FLIP) text = ask ? "Choose." : "Choose one of the flipped cards.";
     else if (view.phase === Phase.DISCARD) text = "Tap a card to discard it.";
     else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_TOLL ? "Tap a card to discard it." : view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
     else if (docMode) text = docPicks.length < 2 ? "Tap two cards to discard." : "Pick who to shoot.";
@@ -545,7 +565,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           btn("Deselect", cancelSelection, "ghost");
         } else {
           const victim = players[selectedTarget];
-          if (victim.hand_count > 0) btn("A random card from their hand", () => sendAt(selectedTarget));
+          if (victim.hand_count > 0 && !onlyInPlay) btn("A random card from their hand", () => sendAt(selectedTarget));
           for (const card of [...(victim.weapon ? [victim.weapon] : []), ...victim.equipment.filter((c) => !C.isGold(c.kind))]) {
             btn(`Their ${cardName(card.kind)}`, () => sendAt(selectedTarget, card.id), "", `tc${card.id}`);
           }
@@ -568,6 +588,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         }
         break;
       case Phase.FLIP:
+        // The cards are in the middle of the table, and a long list opens in a pop-up.
+        if (ask && ask.options.length <= 9) ask.options.forEach((o, i) => o.card || btn(o.seat !== undefined ? name(o.seat) : cleanText(o.label), () => answer(i), i === 0 ? "primary" : "", `ask${i}`));
         if (view.flip?.kind === JAIL_HEART) btn("Draw! instead", () => doSend({ type: "choose_flip", card_id: -1 }));
         break;
       case Phase.DRAW:
@@ -590,6 +612,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       case Phase.DRAW:
         return view.current_seat === mySeat ? <b className="hl">You draw</b> : <><b>{who(view.current_seat)}</b> is drawing</>;
       case Phase.FLIP:
+        if (view.flip?.kind === CHOICE) return view.actor_seat === mySeat ? <b className="hl">You choose</b> : <><b>{who(view.actor_seat)}</b> is choosing</>;
         return view.actor_seat === mySeat ? <b className="hl">You draw!</b> : <><b>{who(view.actor_seat)}</b> draws!</>;
       case Phase.RESPOND:
         return view.actor_seat === mySeat ? <b className="hl">You must answer</b> : <><b>{who(view.actor_seat)}</b> must answer</>;
@@ -622,7 +645,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   };
 
   // Seats in turn order, starting with you.
-  const order = players.map((_, i) => players[(mySeat + i) % players.length]);
+  const place = view.order.indexOf(mySeat);
+  const order = players.map((_, i) => players[view.order[(place + i) % players.length]]);
   const seatEls = order.map((p, i) => {
     const angle = Math.PI / 2 + (2 * Math.PI * i) / order.length;
     // Around the oval, kept inside the table area (a plate is about 236 x 96).
@@ -651,6 +675,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     );
   });
 
+  const freeForAll = view.events.some((e) => e.id === Ev.SHOW);
   const handWidth = compact ? (size.h < 600 ? 60 : 74) : size.h >= 880 ? 96 : size.h >= 760 ? 84 : 74;
   // The feed of the latest moves shows only when the middle has room left for it
   // (the log on the right has every move anyway).
@@ -677,14 +702,20 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         ) : (
           <div className="card empty-pile" style={{ width: compact ? 46 : 58 }} />
         )}
+        {view.events.map((e) => (
+          <EventCard key={e.id} id={e.id} width={compact ? 46 : 58} onClick={() => setPop({ kind: "event", id: e.id })} />
+        ))}
       </div>
       <div className={`banner mood-${status.mood}`} key={status.head + status.body}>
         <div className="banner-head">{status.head}</div>
         {status.body ? <div className="banner-body">{status.body}</div> : null}
         {status.cards?.length ? (
           <div className="store">
-            {status.cards.map((card) => (
-              <CardFace key={card.id} card={card} width={compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => doSend({ type: status.take ?? "take_revealed", card_id: card.id }) : undefined} />
+            {status.cards.map((card, i) => (
+              <div className="store-card" key={card.id}>
+                <CardFace card={card} width={compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : undefined} />
+                {status.labels?.[i] ? <span>{cleanText(status.labels[i])}</span> : null}
+              </div>
             ))}
           </div>
         ) : null}
@@ -739,6 +770,9 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         <span className="brand">DELTA BANG</span>
         <span className="turn-no">{view.phase === Phase.CHOOSE_CHARACTER ? "Before the deal" : `Turn ${view.turn}`}</span>
         <span className="turn-text">{turnText}</span>
+        {view.events.map((e) => (
+          <button key={e.id} className="event-chip" onClick={() => setPop({ kind: "event", id: e.id })}>{Ev.nameOf(e.id)}</button>
+        ))}
         <span className="spacer" />
         {online && tableCode ? <span className="code-chip" title="Table code">Table {tableCode}</span> : null}
         {compact ? <button className="btn ghost small" onClick={() => setPop({ kind: "log" })}>Log</button> : null}
@@ -782,13 +816,14 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
               {hideRole && view.phase !== Phase.GAME_OVER ? "ROLE HIDDEN" : R.displayName(me.role).toUpperCase()}
             </span>
           ) : null}
-          {!hideRole || view.phase === Phase.GAME_OVER ? <span className="muted">{view.three_player ? `Goal: eliminate the ${R.displayName(R.THREE_PLAYER_GOAL[me.role] ?? "")}.` : R.goal(me.role)}</span> : null}
+          {!hideRole || view.phase === Phase.GAME_OVER ? <span className="muted">{view.three_player ? `Goal: eliminate the ${R.displayName(R.THREE_PLAYER_GOAL[me.role] ?? "")}.` : freeForAll ? "Be the last one in play." : R.goal(me.role)}</span> : null}
           <span className="sep">·</span>
           <span>{me.character ? characterName(me.character) : "Character: not picked yet"}</span>
           <span className="sep">·</span>
           <span>Range {view.my_range}</span>
           {view.phase === Phase.PLAY ? <><span className="sep">·</span><span>Bang! {view.can_shoot ? "ready" : "used"}</span></> : null}
           {view.gold_rush ? <><span className="sep">·</span><span>◆ {me.gold} gold</span></> : null}
+          {view.armed ? <><span className="sep">·</span><span>Loads on you: {me.load}</span></> : null}
         </div>
         <div className="hand-row">
           {showIdentity ? (
@@ -801,7 +836,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
             {view.hand.length === 0 ? <span className="muted empty-hand">{me.alive ? "No cards in hand." : ""}</span> : null}
             {view.hand.map((card, i) => {
               const isSelected = selected?.id === card.id || modeCard === card.id || sidPicks.includes(card.id) || docPicks.includes(card.id) || selectedExtra === card.id;
-              const playable = mode ? mode.cards.length > 1 && mode.cards.includes(card.id) : card.id in view.options || sidMode || (docMode && docPicks.length < 2) || (secondCardWanted && card.id !== selected?.id);
+              const playable = mode ? mode.cards.length > 1 && mode.cards.includes(card.id) : card.id in view.options || sidMode || (docMode && docPicks.length < 2) || (secondCardWanted && card.id !== selected?.id && fitsWith(selected!.kind, card));
               return (
                 <CardFace
                   key={card.id}
@@ -852,6 +887,15 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         </Overlay>
       ) : null}
       {pop?.kind === "card" ? <CardPopup card={pop.card} seat={pop.seat} view={view} onClose={() => setPop(null)} /> : null}
+      {ask && ask.options.length > 9 && ask.options.some((o) => !o.card) && !ask.options.some((o) => o.card) ? (
+        <Overlay title={ask.title} onClose={() => answer(view.flip!.suggested ?? 0)} width={560}>
+          <p>{cleanText(ask.body)}</p>
+          <div className="ask-list">
+            {ask.options.map((o, i) => <button key={i} className="btn small" onClick={() => answer(i)}>{cleanText(o.label)}</button>)}
+          </div>
+        </Overlay>
+      ) : null}
+      {pop?.kind === "event" ? <EventPopup id={pop.id} view={view} onClose={() => setPop(null)} /> : null}
       {pop?.kind === "character" ? <CharacterPopup seat={pop.seat} view={view} onClose={() => setPop(null)} /> : null}
       {pop?.kind === "identity" ? (
         pop.which === "character" && me.character ? (
@@ -920,6 +964,7 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
     seat === -3 ? "Flipped for a “draw!”." :
     seat === -2 ? `For sale in the market: ${C.cost(card.kind)} gold nuggets.` :
     seat === view.my_seat ? "You have it in play." : `${playerName(view.players[seat]?.name ?? "")} has it in play.`;
+  const live = [...(view.players[seat]?.equipment ?? []), view.players[seat]?.weapon].find((c) => c?.id === card.id) ?? card;
   return (
     <Overlay title={cardName(card.kind)} onClose={onClose} width={560}>
       <div className="popup-row">
@@ -928,7 +973,27 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
           <span className="badge" style={{ background: badge.color }}>{badge.text}</span>
           <p className="large pre">{text}</p>
           {seat === -4 && view.blocked[card.id] ? <p className="why-not">You can't play it now: {view.blocked[card.id]}</p> : null}
+          {live.load !== undefined ? <p>Loads on it: {live.load}.</p> : null}
           <p className="muted">{owner}</p>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Pop-up for an event: the card big and what it does. */
+function EventPopup({ id, view, onClose }: { id: string; view: View; onClose: () => void }) {
+  const left = view.events.find((e) => e.id === id)?.left ?? 0;
+  return (
+    <Overlay title={Ev.nameOf(id)} onClose={onClose} width={560}>
+      <div className="popup-row">
+        <EventCard id={id} width={window.innerWidth < 560 ? 100 : 150} />
+        <div>
+          <span className="badge" style={{ background: "#8a3a86" }}>EVENT · {C.SET_NAMES[Ev.EVENTS[id].set].toUpperCase()}</span>
+          <p className="large">{Ev.textOf(id)}</p>
+          <p className="muted">
+            {left === 0 ? "This is the last event." : Ev.EVENTS[id].set === C.SET_WILD_WEST ? `Until the next Diligenza or Wells Fargo is played (${left} events left).` : `Until the turn comes back to the Sheriff (${left} events left).`}
+          </p>
         </div>
       </div>
     </Overlay>
@@ -945,10 +1010,17 @@ function CharacterPopup({ seat, view, onClose }: { seat: number; view: View; onC
         <CharacterCard character={player.character} width={window.innerWidth < 560 ? 100 : 150} />
         <div>
           <p className="large">{Ch.cardText(player.character)}</p>
-          <p>{player.alive ? `Health: ${player.hp} of ${player.max_hp}.` : "Out of the game."}</p>
+          {player.deck_chars.map((c) => <p key={c}><b>{characterName(c)}</b> {Ch.cardText(c)}</p>)}
+          <p>{player.ghost ? "A ghost: no life points to gain or lose." : player.alive ? `Health: ${player.hp} of ${player.max_hp}.` : "Out of the game."}</p>
           <p className="muted">{seat === view.my_seat ? "You play this character." : `${playerName(player.name)} plays this character.`}</p>
         </div>
       </div>
+      {player.shown_hand && seat !== view.my_seat ? (
+        <>
+          <p className="muted">Their hand (Sacagaway):</p>
+          <div className="store">{player.shown_hand.map((c) => <CardFace key={c.id} card={c} width={62} />)}</div>
+        </>
+      ) : null}
     </Overlay>
   );
 }
@@ -984,12 +1056,33 @@ function LogList({ lines, players, myName }: { lines: string[]; players: string[
 }
 
 /** One log line with its tag, player names in bold (you in gold) and card names marked. */
-/** What a "draw!" is for: a card, or a character's ability. */
-function drawFor(kind: string): string {
-  return kind === DRAW_DON_BELL ? "an extra turn" : kind === DRAW_JOURDONNAIS ? "Jourdonnais" : `the ${cardName(kind)}`;
-}
+/** What a "draw!" needs, for the player who picks the card (a Barrel: a Heart). */
+const DRAW_GOALS: Record<string, string> = {
+  [C.JAIL]: "a Heart escapes from Jail",
+  [C.DYNAMITE]: "Spades 2 to 9 explode",
+  [C.RATTLESNAKE]: "Spades cost 1 life point",
+  [C.BOMB]: "Hearts or Diamonds pass the Bomb on",
+  [DRAW_DON_BELL]: "Hearts or Diamonds give an extra turn",
+  [DRAW_JOURDONNAIS]: "J, Q, K or A ignores the card",
+  [DRAW_VENDETTA]: "a Heart gives another turn",
+  [DRAW_HELENA]: "Hearts or Diamonds deal the roles again",
+  [DRAW_COLORADO]: "Spades can't be avoided",
+  [DRAW_JULIE]: "Hearts or Diamonds shoot back",
+  [DRAW_TEREN]: "anything but Spades keeps you in the game",
+};
+
+const DRAW_RESULTS: Record<string, [string, string]> = {
+  [C.RATTLESNAKE]: ["No bite", "Bitten!"],
+  [C.BOMB]: ["Passes the Bomb", "Tick tock…"],
+  [DRAW_VENDETTA]: ["Another turn!", "No extra turn"],
+  [DRAW_HELENA]: ["New roles!", "Nothing changes"],
+  [DRAW_COLORADO]: ["Can't be avoided!", "An ordinary shot"],
+  [DRAW_JULIE]: ["Shoots back!", "Doesn't shoot back"],
+  [DRAW_TEREN]: ["Stays in the game!", "Eliminated"],
+};
 
 function drawResult(kind: string, good: boolean): string {
+  if (DRAW_RESULTS[kind]) return DRAW_RESULTS[kind][good ? 0 : 1];
   if (kind === C.JAIL) return good ? "Escapes!" : "Stays in Jail";
   if (kind === DRAW_DON_BELL) return good ? "An extra turn!" : "No extra turn";
   if (kind === DRAW_JOURDONNAIS) return good ? "Ignores the card!" : "Can't ignore it";

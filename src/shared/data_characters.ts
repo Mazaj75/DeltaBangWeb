@@ -196,7 +196,31 @@ export const CHARACTER_DATA: Record<string, CharacterInfo> = {
     "name": "Willy the Kid",
     "hp": 4,
     "text": "He can play any number of BANG! cards during his turn."
-  }
+  },
+  "big_spencer": {"name": "Big Spencer", "hp": 9, "text": "He starts the game with 5 cards. He can't play Mancato! cards."},
+  "flint_westwood": {"name": "Flint Westwood", "hp": 4, "text": "Once during his turn, he may trade a card from his hand for 2 cards at random from the hand of another player."},
+  "gary_looter": {"name": "Gary Looter", "hp": 5, "text": "He draws all the excess cards discarded by the other players at the end of their turn."},
+  "greygory_deck": {"name": "Greygory Deck", "hp": 4, "text": "At the start of his turn, he may draw 2 base game characters at random. He has all their abilities."},
+  "john_pain": {"name": "John Pain", "hp": 4, "text": "If he has fewer than 6 cards in hand, each time any player \"draws!\", he adds the card just drawn to his hand."},
+  "lee_van_kliff": {"name": "Lee Van Kliff", "hp": 4, "text": "During his turn, he may discard a BANG! card to repeat the effect of a brown card he has just played."},
+  "teren_kill": {"name": "Teren Kill", "hp": 3, "text": "Each time he would be eliminated, he \"draws!\". If it isn't Spades, he stays at 1 life point and draws 1 card."},
+  "youl_grinner": {"name": "Youl Grinner", "hp": 4, "text": "Before drawing, each player with more cards in hand than him must give him one card of their choice."},
+  "black_flower": {"name": "Black Flower", "hp": 4, "text": "Once during her turn, she may shoot an extra BANG! using a card of Clubs."},
+  "colorado_bill": {"name": "Colorado Bill", "hp": 4, "text": "Each time he plays a BANG! card, he \"draws!\": on Spades, the shot can't be avoided."},
+  "der_spot": {"name": "Der Spot Burst Ringer", "hp": 4, "text": "Once during his turn, he may use a BANG! card as a Gatling!."},
+  "evelyn_shebang": {"name": "Evelyn Shebang", "hp": 4, "text": "She may give up cards in her draw phase. For each one, she shoots a BANG! at a different target within her range."},
+  "henry_block": {"name": "Henry Block", "hp": 4, "text": "Any player who draws or discards one of Henry's cards, in hand or in play, is the target of a BANG!."},
+  "lemonade_jim": {"name": "Lemonade Jim", "hp": 4, "text": "Each time another player plays a Birra, he may discard any card from his hand to regain 1 life point."},
+  "mick_defender": {"name": "Mick Defender", "hp": 4, "text": "If he is a target of a brown card other than a BANG! card, he may use a Mancato! card to avoid it."},
+  "tuco_franziskaner": {"name": "Tuco Franziskaner", "hp": 5, "text": "In his draw phase, if he has no blue cards in play, he draws 2 extra cards."},
+  "al_preacher": {"name": "Al Preacher", "hp": 4, "text": "When another player plays a blue or orange card, he may pay 2 Loads to draw 1 card."},
+  "bass_greeves": {"name": "Bass Greeves", "hp": 4, "text": "Once during his turn, he may discard 1 card from his hand to add 2 Loads to one of his cards or to himself."},
+  "bloody_mary": {"name": "Bloody Mary", "hp": 4, "text": "Each time one of her BANG! cards is canceled, she draws 1 card."},
+  "frankie_canton": {"name": "Frankie Canton", "hp": 4, "text": "Once during his turn, he may take 1 Load from any card and move it here."},
+  "julie_cutter": {"name": "Julie Cutter", "hp": 4, "text": "Each time a player makes her lose life points, she \"draws!\": on Hearts or Diamonds, that player is the target of a BANG!."},
+  "mexicali_kid": {"name": "Mexicali Kid", "hp": 4, "text": "Once during his turn, he may pay 2 Loads to shoot an extra BANG! (no card required)."},
+  "ms_abigail": {"name": "Ms. Abigail", "hp": 4, "text": "She may ignore brown cards of value J, Q, K and A if she is the only target."},
+  "red_ringo": {"name": "Red Ringo", "hp": 5, "text": "He starts with 4 Loads. Once during his turn, he may move up to 2 Loads from here to his cards."},
 };
 
 /** Bang! Legends: "text" is the normal side (A), "legend" the legend side (B). */

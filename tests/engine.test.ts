@@ -1072,8 +1072,10 @@ describe("Dodge City", () => {
 });
 
 function putInMarket(state: GameState, idx: number, kind: string): void {
+  state.equipDeck.push(...state.equipMarket.splice(0)); // It may be face up already.
   const i = state.equipDeck.findIndex((c) => c.kind === kind);
   const card = state.equipDeck.splice(i, 1)[0];
+  for (let at = 0; at < 3; at++) state.equipMarket.push(state.equipDeck.pop()!);
   state.equipDeck.push(state.equipMarket[idx]);
   state.equipMarket[idx] = card;
 }
@@ -1089,7 +1091,7 @@ describe("Gold Rush", () => {
   test("economy", () => {
     const state = new GameState();
     checkOk(state.setup(["A", "B", "C", "D"], 808, false, GOLD), "setup with Gold Rush");
-    check(state.equipMarket.length === 3 && state.equipDeck.length === 19, "three cards face up, 19 in the deck");
+    check(state.equipMarket.length === 3 && state.equipDeck.length === 21, "three cards face up, 21 in the deck");
     check(state.goldHeap === 30, "the heap starts with 30 nuggets");
     check(state.totalCardCount() === C.deckSize(GOLD), "no cards lost with Gold Rush");
     const r = rig(FOUR, [], GOLD);
@@ -1876,6 +1878,8 @@ describe("Legends change the character", () => {
       expect(s.phase).toBe(Phase.FLIP);
       expect(s.getView(0).flip!.cards).toEqual([]);
       checkOk(s.applyAction(1, { type: "choose_flip", card_id: use ? heart : -1 }), "he chooses");
+      // Staying in, he may still boast before the turn is lost.
+      if (!use) checkOk(s.applyAction(1, { type: "choose_flip", card_id: 1 }), "no boast");
       expect(s.currentSeat).toBe(use ? 1 : 2);
     }
   });

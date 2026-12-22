@@ -219,6 +219,11 @@ export function SetPicker({ sets, onChange, disabled }: { sets: string[]; onChan
     { id: C.SET_DODGE_CITY, label: "Dodge City", note: "40 more cards, 15 characters, 3 or 8 players" },
     { id: C.SET_GOLD_RUSH, label: "Gold Rush", note: "gold nuggets and an equipment market" },
     { id: C.SET_LEGENDS, label: "Legends", note: "Feats and Fame: become a Legend" },
+    { id: C.SET_HIGH_NOON, label: "High Noon", note: "a new event every round" },
+    { id: C.SET_FISTFUL, label: "A Fistful of Cards", note: "15 more events, tougher ones" },
+    { id: C.SET_WILD_WEST, label: "Wild West Show", note: "8 characters, events with every Diligenza and Wells Fargo" },
+    { id: C.SET_VALLEY, label: "The Valley of Shadows", note: "16 more cards, 8 characters" },
+    { id: C.SET_ARMED, label: "Armed & Dangerous", note: "28 more cards with Loads, 8 characters" },
   ];
   return (
     <fieldset className="sets" disabled={disabled}>
