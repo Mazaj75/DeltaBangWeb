@@ -463,11 +463,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       case Phase.PLAY:
         if (!selected) {
           for (const action of view.actions) {
-            if (action.type === "doc_start") btn(action.label ?? "Doc Holyday", () => {
+            if (action.type === "doc_start") btn(cleanText(action.label ?? "Doc Holyday"), () => {
               setDocMode(true);
               setDocPicks([]);
             });
-            else btn(action.label ?? action.type, () => doSend(action));
+            else btn(cleanText(action.label ?? action.type), () => doSend(action));
           }
           // A Derringer in front of you (from the turn after you played it) can shoot a player at distance 1.
           for (const card of me.equipment) {
@@ -507,7 +507,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         }
         break;
       case Phase.DRAW:
-        for (const choice of view.draw_choices) btn(choice.label ?? choice.type, () => doSend(choice), "", JSON.stringify(choice));
+        for (const choice of view.draw_choices) btn(cleanText(choice.label ?? choice.type), () => doSend(choice), "", JSON.stringify(choice));
         break;
     }
   })();
@@ -671,7 +671,6 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
             <>
               {middle}
               <div className={`seat-grid ${phone ? "ring" : ""}`}>{seatEls}</div>
-              {phone ? <p className="ring-hint">Seats are in table order: your neighbours sit next to you at the bottom.</p> : null}
             </>
           ) : (
             <>
@@ -782,14 +781,14 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       ) : null}
       {pop?.kind === "pick" && view.phase === Phase.CHOOSE_CHARACTER && view.offers.length > 0 ? (
         <Overlay title="Pick your character" onClose={() => setPop(null)} width={720}>
-          <p className="pick-intro">The game dealt you two characters. Pick the one you'll play: it sets your health and gives you an ability for the whole game. Everyone picks at the same time.</p>
+          <p className="pick-intro">Choose one.</p>
           <div className="pick-grid">
             {view.offers.map((c) => (
               <div className="pick-option" key={c}>
                 <CharacterCard character={c} width={size.w < 560 ? 110 : 170} />
                 <h3>{characterName(c)}</h3>
                 <span className="badge hp">{Ch.baseHp(c) + (me.role === R.WARDEN && !hideRole ? 1 : 0)} HEALTH</span>
-                <p>{Ch.abilityText(c)}</p>
+                <p>{Ch.cardText(c)}</p>
                 <button className="btn primary" onClick={() => doSend({ type: "pick_character", character: c })}>Play as {characterName(c)}</button>
               </div>
             ))}
@@ -834,7 +833,7 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
   return (
     <Overlay title={cardName(card.kind)} onClose={onClose} width={560}>
       <div className="popup-row">
-        <CardFace card={card} width={150} />
+        <CardFace card={card} width={window.innerWidth < 560 ? 100 : 150} />
         <div>
           <span className="badge" style={{ background: badge.color }}>{badge.text}</span>
           <p className="large pre">{text}</p>
@@ -852,9 +851,9 @@ function CharacterPopup({ seat, view, onClose }: { seat: number; view: View; onC
   return (
     <Overlay title={characterName(player.character)} onClose={onClose} width={560}>
       <div className="popup-row">
-        <CharacterCard character={player.character} width={150} />
+        <CharacterCard character={player.character} width={window.innerWidth < 560 ? 100 : 150} />
         <div>
-          <p className="large">{Ch.abilityText(player.character)}</p>
+          <p className="large">{Ch.cardText(player.character)}</p>
           <p>{player.alive ? `Health: ${player.hp} of ${player.max_hp}.` : "Out of the game."}</p>
           <p className="muted">{seat === view.my_seat ? "You play this character." : `${playerName(player.name)} plays this character.`}</p>
         </div>

@@ -43,9 +43,32 @@ export const cleanText = (text: string) => text.replaceAll(" (bot)", "");
 export const cardName = C.displayName;
 export const characterName = Ch.displayName;
 
+/** Short card wording, as in the official rules' card summaries, for the cards whose stored
+ *  text is a long rulebook passage. Everything else is already card-length. */
+const SHORT_TEXT: Record<string, string> = {
+  [C.SHOT]: "Shoot a player within your range. Only one BANG! per turn.",
+  [C.DODGE]: "Cancel a BANG! aimed at you.",
+  [C.TONIC]: "Regain 1 life point. No effect when only 2 players are left.",
+  [C.SALOON]: "All players regain 1 life point.",
+  [C.STAGECOACH]: "Draw 2 cards.",
+  [C.WAGON]: "Draw 3 cards.",
+  [C.HEIST]: "Take a card from a player at distance 1 (from their hand or in play).",
+  [C.SABOTAGE]: "Make any player discard a card (from their hand or in play).",
+  [C.STANDOFF]: "Challenge any player: you take turns discarding a BANG!. The first who doesn't loses 1 life point.",
+  [C.STAMPEDE]: "Every other player discards a BANG! or loses 1 life point.",
+  [C.VOLLEY]: "A BANG! to every other player.",
+  [C.EMPORIO]: "Reveal a card for each player still in play. Starting with you, each takes one.",
+  [C.MUSTANG]: "Others see you at distance +1.",
+  [C.SCOPE]: "You see others at distance -1.",
+  [C.BARREL]: "When you are shot, \"draw!\": on a Heart, you are missed.",
+  [C.DYNAMITE]: "At the start of your turn, \"draw!\": on 2–9 of Spades it explodes (3 life points). Otherwise pass it to your left.",
+  [C.JAIL]: "Put any player but the Sheriff in jail. At the start of their turn they \"draw!\": on a Heart they escape, otherwise they skip the turn.",
+  [C.REPEATER]: "You may play any number of BANG! cards.",
+};
+
 /** The card's rules, as shown in pop-ups and the rules. */
 export function effectText(kind: string): string {
-  let text = C.rulesText(kind);
+  let text = SHORT_TEXT[kind] ?? C.rulesText(kind);
   if (C.isWeapon(kind)) {
     text = text.replace(`Weapon, range ${C.weaponRange(kind)}.`, "").trim();
     if (text === "") text = "Lets you shoot farther.";

@@ -110,6 +110,48 @@ export function abilityText(id: string): string {
   return info(id)?.text ?? "";
 }
 
+/** The short wording printed on the character card (official English cards, with this game's
+ *  card names). Falls back to the rulebook text, which is already card-length for Gold Rush
+ *  and the Legends. The Rules screen keeps the longer rulebook explanation. */
+const CARD_TEXT: Record<string, string> = {
+  bart_cassidy: "Each time he is hit, he draws a card.",
+  black_jack: "He shows the second card he draws. On Hearts or Diamonds, he draws one more card.",
+  calamity_janet: "She can play BANG! cards as Mancato! cards and vice versa.",
+  el_gringo: "Each time he is hit by a player, he draws a card from the hand of that player.",
+  jesse_jones: "He may draw his first card from the hand of a player.",
+  jourdonnais: "Whenever he is the target of a BANG!, he may \"draw!\": on a Heart, he is missed.",
+  kit_carlson: "He looks at the top three cards of the deck and chooses the 2 to draw.",
+  lucky_duke: "Each time he \"draws!\", he flips the top two cards and chooses one.",
+  paul_regret: "All players see him at a distance increased by 1.",
+  pedro_ramirez: "He may draw his first card from the top of the discard pile.",
+  rose_doolan: "She sees all players at a distance decreased by 1.",
+  sid_ketchum: "He may discard 2 cards to regain one life point.",
+  slab_the_killer: "Players need 2 Mancato! cards to cancel his BANG! card.",
+  suzy_lafayette: "As soon as she has no cards in hand, she draws a card.",
+  vulture_sam: "Whenever a player is eliminated from play, he takes in hand all the cards of that player.",
+  willy_the_kid: "He can play any number of BANG! cards.",
+  apache_kid: "Cards of Diamonds played by other players do not affect him.",
+  belle_star: "During her turn, cards in play in front of other players have no effect.",
+  bill_noface: "He draws 1 card, plus 1 card for each wound he has.",
+  chuck_wengam: "During his turn, he may choose to lose 1 life point to draw 2 cards.",
+  doc_holyday: "Once during his turn, he may discard 2 cards from his hand to shoot a BANG!.",
+  elena_fuente: "She may use any card in hand as a Mancato!.",
+  greg_digger: "Each time another player is eliminated, he regains 2 life points.",
+  herb_hunter: "Each time another player is eliminated, he draws 2 extra cards.",
+  jose_delgado: "Twice during his turn, he may discard a blue card from his hand to draw 2 cards.",
+  molly_stark: "Each time she uses a card from her hand out of turn, she draws a card.",
+  pat_brennan: "Instead of drawing normally, he may draw only one card in play in front of any one player.",
+  pixie_pete: "He draws 3 cards instead of 2.",
+  sean_mallory: "He may hold up to 10 cards in his hand.",
+  tequila_joe: "Each time he plays a Birra, he regains 2 life points.",
+  vera_custer: "For a whole round, she gains the same ability of another character in play of her choice.",
+  josh_mccloud: "He may pay 2 gold nuggets to draw the top equipment card.",
+};
+
+export function cardText(id: string): string {
+  return CARD_TEXT[id] ?? abilityText(id);
+}
+
 export function baseHp(id: string): number {
   return info(id)?.hp ?? 0;
 }

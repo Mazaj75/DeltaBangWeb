@@ -337,6 +337,7 @@ p {
 .overlay {
   width: 100%;
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px); /* the visible screen on phones, below the address bar */
   background: var(--panel);
   border: 1px solid #6a4c33;
   border-radius: 6px;
@@ -1358,6 +1359,11 @@ input:focus {
   gap: 10px;
 }
 
+/* Never squash the banner or the seats to fit: scroll the table instead. */
+.compact .table-area > * {
+  flex-shrink: 0;
+}
+
 .seat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
@@ -1647,5 +1653,20 @@ input:focus {
   }
   .pick-intro {
     font-size: 13.5px;
+  }
+}
+
+@media (max-width: 560px) {
+  .overlay-dim {
+    padding: 8px;
+  }
+  .overlay {
+    max-height: calc(100dvh - 16px);
+  }
+  .overlay-head {
+    padding: 10px 12px 4px;
+  }
+  .overlay-body {
+    padding: 4px 12px 12px;
   }
 }
