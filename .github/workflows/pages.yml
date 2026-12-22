@@ -30,9 +30,9 @@ jobs:
       - run: npm test
       - run: npm run build
         env:
-          # The address of a running DELTA BANG server (e.g. wss://delta-bang.NAME.workers.dev/ws)
-          # turns online play on. Set it under Settings > Secrets and variables > Actions > Variables.
-          VITE_SERVER_URL: ${{ vars.SERVER_URL }}
+          # The server for online tables (src/worker, on Cloudflare). The repository variable
+          # SERVER_URL (Settings > Secrets and variables > Actions > Variables) overrides it.
+          VITE_SERVER_URL: ${{ vars.SERVER_URL || 'wss://delta-bang.mazaljakub48.workers.dev/ws' }}
           VITE_STATIC_SITE: "1"
       - uses: actions/upload-pages-artifact@v3
         with:

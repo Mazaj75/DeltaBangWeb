@@ -25,9 +25,8 @@ For development, `npm run dev` starts the server and Vite with hot reload (http:
 Every push to `main` builds the site and puts it on GitHub Pages (`.github/workflows/pages.yml`).
 Pages serves files only: playing against bots works there. The online tables run on Cloudflare's free
 plan (`src/worker`, settings in `wrangler.jsonc`): in the Cloudflare dashboard, import this repository as a
-Worker with the deploy command `npx wrangler deploy`; each push then updates it. Its address, e.g.
-`wss://delta-bang.NAME.workers.dev/ws`, goes into the repository variable `SERVER_URL` (Settings > Secrets
-and variables > Actions > Variables); the next build turns online play on.
+Worker with the deploy command `npx wrangler deploy`; each push then updates it. Its address is
+in `.github/workflows/pages.yml`; the repository variable `SERVER_URL` overrides it.
 
 ## Playing
 
