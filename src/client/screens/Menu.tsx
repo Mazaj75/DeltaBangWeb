@@ -2,7 +2,7 @@
 // it (or a click or a key) shrinks it into its place at the top and brings in the
 // rest. Then: your name, and how to play: against bots, or online with friends.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as C from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import { GameState } from "../../shared/game";
@@ -20,20 +20,26 @@ export interface OfflineSettings {
 
 let introSeen = false;
 
-export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinCode }: {
+export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinCode, online, lastCode, rejoin }: {
   name: string;
   setName: (n: string) => void;
   onOffline: (s: OfflineSettings) => void;
   onCreate: () => void;
   onJoin: (code: string) => void;
   status: { text: string; error: boolean } | null;
+  /** Opened with an invite to this table. */
   joinCode: string;
+  /** Start on the online tab, with the code of the table they were at. */
+  online: boolean;
+  lastCode: string;
+  /** The way back to a table they have just left. */
+  rejoin: ReactNode;
 }) {
   // Someone who opened an invite goes straight to it.
   const [invited, setInvited] = useState(!!joinCode);
-  const [opened, setOpened] = useState(introSeen || !!joinCode);
-  const [tab, setTab] = useState<"bots" | "online">(joinCode ? "online" : "bots");
-  const [code, setCode] = useState(joinCode);
+  const [opened, setOpened] = useState(introSeen || !!joinCode || online);
+  const [tab, setTab] = useState<"bots" | "online">(joinCode || online ? "online" : "bots");
+  const [code, setCode] = useState(joinCode || lastCode);
   const [rules, setRules] = useState(false);
   const app = useInstall();
   const [installHelp, setInstallHelp] = useState(false);
@@ -95,6 +101,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
         DELTA BANG
       </h1>
       <p className="subtitle">A Wild West card shootout with hidden roles</p>
+      {rejoin}
 
       <div className="menu-card">
         <label className="field">
@@ -133,6 +140,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
               <button className="btn primary big" onClick={() => onOffline({ seats, sets: offline.sets, character })}>
                 Deal the cards
               </button>
+              <button className="btn ghost" onClick={() => setRules(true)}>How to play</button>
               <button
                 className="btn ghost"
                 aria-expanded={testing}
@@ -203,7 +211,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       </div>
 
       <footer className="menu-foot">
-        <button className="btn ghost" onClick={() => setRules(true)}>How to play</button>
+        {invited || tab === "online" ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
         {app.state !== "none" ? (
           <button className="btn ghost" onClick={() => (app.state === "ready" ? void app.install() : setInstallHelp(true))}>Install app</button>
         ) : null}

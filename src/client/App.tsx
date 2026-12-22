@@ -77,7 +77,10 @@ export function App() {
   const conn = useRef<Conn | null>(null);
   const [last, setLast] = useState<Seat | null>(() => (loadActive() ? null : loadLast()));
   const [linkUp, setLinkUp] = useState(true);
-  const joinCode = new URLSearchParams(location.search).get("table")?.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) ?? "";
+  /** The table of the invite link this page was opened with, until they have been there. */
+  const [joinCode, setJoinCode] = useState(() => new URLSearchParams(location.search).get("table")?.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) ?? "");
+  /** Back from an online table: the menu opens where they came from. */
+  const [wasOnline, setWasOnline] = useState(false);
 
   const setName = (n: string) => {
     setNameState(n);
@@ -105,7 +108,9 @@ export function App() {
             const me = msg.lobby.members.find((m) => m.id === msg.lobby.you);
             saveActive({ code: msg.lobby.code, name: me?.name ?? name, key: conn.current instanceof OnlineConn ? conn.current.key : "" });
             setLast(null);
-          }
+            setJoinCode("");
+            setWasOnline(true);
+          } else setWasOnline(false);
           setStatus(null);
           // Also from the table back to the lobby, when the host sets up another game.
           setScreen(msg.lobby.in_game ? "table" : "lobby");
@@ -227,18 +232,15 @@ export function App() {
           onJoin={joinOnline}
           status={status}
           joinCode={joinCode}
+          online={wasOnline}
+          lastCode={last?.code ?? ""}
+          rejoin={last && !status ? (
+            <div className="rejoin-bar">
+              <span>Back to table {last.code} as {last.name}?</span>
+              <button className="btn primary" onClick={() => goOnline(last, `Going back to table ${last.code}…`)}>Rejoin</button>
+            </div>
+          ) : null}
         />
-      ) : null}
-      {screen === "menu" && last && !status ? (
-        <div className="rejoin-bar">
-          <span>Back to table {last.code} as {last.name}?</span>
-          <button
-            className="btn primary"
-            onClick={() => goOnline(last, `Going back to table ${last.code}…`)}
-          >
-            Rejoin
-          </button>
-        </div>
       ) : null}
       {screen === "lobby" && lobby ? (
         <Lobby

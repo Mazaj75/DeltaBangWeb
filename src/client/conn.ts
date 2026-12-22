@@ -14,11 +14,13 @@ export class OfflineConn implements Conn {
   readonly online = false;
   private room: Room;
   private readonly me = "me";
+  /** They went back to the menu: nothing more to say. */
+  private left = false;
 
   constructor(private onMessage: (msg: ServerMessage) => void, testCharacter = "") {
     // ?botdelay=50 in the address speeds the bots up (for testing).
     const delay = Number(new URLSearchParams(location.search).get("botdelay"));
-    this.room = new Room("LOCAL", (_id, msg) => queueMicrotask(() => this.onMessage(msg)), undefined, delay > 0 ? delay : undefined);
+    this.room = new Room("LOCAL", (_id, msg) => queueMicrotask(() => !this.left && this.onMessage(msg)), undefined, delay > 0 ? delay : undefined);
     this.room.testCharacter = testCharacter;
   }
 
@@ -48,6 +50,7 @@ export class OfflineConn implements Conn {
   }
 
   close(): void {
+    this.left = true;
     this.room.close("You left the table.");
   }
 }
