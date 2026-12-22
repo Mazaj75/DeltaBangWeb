@@ -122,6 +122,15 @@ export interface PublicPlayer {
   legend: boolean;
 }
 
+/** One "draw!": the cards flipped, the one that counts and whether it helped. */
+export interface DrawShown {
+  seat: number;
+  kind: string;
+  cards: Card[];
+  chosen: number;
+  good: boolean;
+}
+
 export interface View {
   my_seat: number;
   hand: Card[];
@@ -154,6 +163,8 @@ export interface View {
   log: string[];
   /** How many log lines there have been in this game, ever. The view carries the latest ones. */
   log_total: number;
+  /** The "draw!"s made by the latest action, to show on the table. */
+  draws: DrawShown[];
 }
 
 function num(a: Action, key: string, fallback: number): number {
@@ -216,6 +227,7 @@ export class GameState {
   kitTaken = 0;
   /** The request currently waiting for an answer (empty when none). */
   pending: Pending = {};
+  draws: DrawShown[] = [];
   /** Seats still to answer a Gatling, Indiani!, General Store or Brawl after the current one. */
   pendingQueue: number[] = [];
   logLines: string[] = [];
@@ -837,6 +849,7 @@ export class GameState {
       sets: [...this.sets],
       log: this.logLines.slice(Math.max(this.logLines.length - VIEW_LOG_LINES, 0)),
       log_total: this.logTotal,
+      draws: clone(this.draws),
     };
   }
 
@@ -846,6 +859,7 @@ export class GameState {
 
   applyAction(seat: number, action: Action): string {
     if (this.phase === Phase.GAME_OVER) return "The game is over.";
+    this.draws = [];
     if (!action || typeof action !== "object") return "Unknown action.";
     const type = str(action.type);
     if (type === "pick_character") return this.pickCharacter(seat, str(action.character));
@@ -1781,17 +1795,19 @@ export class GameState {
         break;
       }
     }
+    this.draws.push({ seat: p.seat, kind, cards: clone(flips), chosen: chosen.id, good: this.judgmentGood(kind, chosen) });
+    const all = flips.map((c) => `the ${this.cardLabel(c)}`).join(" and ");
     // Legend Lucky Duke: on his own turn the card he chooses is drawn; the other is discarded.
-    if (this.abilityOf(p) === Ch.LEGEND_LUCKY_DUKE && this.currentSeat === p.seat && flips.length === 2) {
+    if (this.abilityOf(p) === Ch.LEGEND_LUCKY_DUKE && this.currentSeat === p.seat && flips.length >= 2) {
       for (const card of flips) {
         if (card.id === chosen.id) p.hand.push(card);
         else this.discardPile.push(card);
       }
-      this.addLog(`${p.name} flips two cards, keeps the ${this.cardLabel(chosen)} and draws it (Lucky Duke).`);
+      this.addLog(`${p.name} flips ${all}, chooses the ${this.cardLabel(chosen)} and draws it.`);
       return chosen;
     }
     for (const card of flips) this.discardPile.push(card);
-    if (flips.length === 2) this.addLog(`${p.name} flips two cards and keeps the better one: the ${this.cardLabel(chosen)}.`);
+    if (flips.length >= 2) this.addLog(`${p.name} flips ${all} and chooses the ${this.cardLabel(chosen)}.`);
     else this.addLog(`${p.name} flips the ${this.cardLabel(chosen)}.`);
     return chosen;
   }

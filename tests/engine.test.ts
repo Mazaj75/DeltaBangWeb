@@ -649,6 +649,8 @@ describe("rules checked against the official BANG! FAQ", () => {
     checkOk(play(state, 0, give(state, 0, C.SHOT), 1), "a BANG! at Lucky Duke with a Barrel");
     check(state.phase === Phase.PLAY, "the second card, a Heart, makes the BANG! miss");
     check(state.totalCardCount() === C.deckSize(), "both flipped cards are discarded");
+    const shown = state.getView(1).draws;
+    check(shown.length === 1 && shown[0].cards.length === 2 && shown[0].good, "the table shows both cards");
 
     const plain = rig(FOUR, [Ch.WILLY_THE_KID, Ch.SID_KETCHUM]);
     equip(plain, 1, C.BARREL);

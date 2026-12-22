@@ -621,7 +621,19 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       </div>
       {phone && view.phase !== Phase.CHOOSE_CHARACTER ? (
         <div className="last-move">
-          {feed[0] ? <LogLine key={view.log_total} line={feed[0]} names={players.map((p) => p.name)} myName={me.name} faded={0} /> : null}
+          {view.draws.map((d, i) => (
+            <div className="draw-shown" key={`${view.log_total}-${i}`}>
+              {d.cards.map((c) => (
+                <CardFace key={c.id} card={c} width={40} className={c.id === d.chosen ? (d.good ? "draw-good" : "draw-bad") : "draw-other"} onClick={() => setPop({ kind: "card", card: c, seat: -3 })} />
+              ))}
+              <span>
+                <b>{d.seat === mySeat ? "You" : name(d.seat)}</b> “draw!” for {cardName(d.kind)}
+                <br />
+                <b className={d.good ? "good" : "bad"}>{drawResult(d.kind, d.good)}</b>
+              </span>
+            </div>
+          ))}
+          {feed[0] && view.draws.length === 0 ? <LogLine key={view.log_total} line={feed[0]} names={players.map((p) => p.name)} myName={me.name} faded={0} /> : null}
         </div>
       ) : null}
       {view.gold_rush && view.market.length ? (
@@ -833,6 +845,7 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
   }
   const owner =
     seat === -1 ? "On top of the discard pile." :
+    seat === -3 ? "Flipped for a “draw!”." :
     seat === -2 ? `For sale in the market: ${C.cost(card.kind)} gold nuggets.` :
     seat === view.my_seat ? "You have it in play." : `${playerName(view.players[seat]?.name ?? "")} has it in play.`;
   return (
@@ -898,6 +911,12 @@ function LogList({ lines, players, myName }: { lines: string[]; players: string[
 }
 
 /** One log line with its tag, player names in bold (you in gold) and card names marked. */
+function drawResult(kind: string, good: boolean): string {
+  if (kind === C.JAIL) return good ? "Escapes!" : "Stays in Jail";
+  if (kind === C.DYNAMITE) return good ? "No explosion" : "BOOM!";
+  return good ? "The BANG! misses" : "No Heart: the Barrel fails";
+}
+
 function LogLine({ line, names, myName, faded = 0 }: { line: string; names: string[]; myName: string; faded?: number }) {
   const [label, color] = logKind(line);
   const parts = useMemo(() => highlight(line, names, myName), [line, names, myName]);

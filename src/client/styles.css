@@ -1699,3 +1699,36 @@ input:focus {
     margin: -6px 0;
   }
 }
+
+.last-move {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.draw-shown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  animation: pop 0.18s ease;
+}
+
+.draw-shown .good {
+  color: #8fcf6f;
+}
+
+.draw-shown .bad {
+  color: #e06a52;
+}
+
+.draw-shown .draw-good {
+  box-shadow: 0 0 0 3px #8fcf6f;
+}
+
+.draw-shown .draw-bad {
+  box-shadow: 0 0 0 3px #e06a52;
+}
+
+.draw-shown .draw-other {
+  opacity: 0.45;
+}

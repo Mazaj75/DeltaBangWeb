@@ -33,6 +33,7 @@ export function readingPace(lines: string[], humans: string[]): number {
     else if (/^Turn \d+:/.test(line)) p = BOT_PACE.turn_start;
     else if (/ must discard | draws from the deck| from the General Store/.test(line)) p = BOT_PACE.routine;
     else if (/ shoots | is hit|dodges|misses|challenges|fires|backs down|trampled|flips the|explodes| Jail in front|plays (Panico!|Cat Balou|Indiani!|Gatling!)/.test(line)) p = BOT_PACE.attack;
+    if (/ flips .* chooses /.test(line)) p += BOT_PACE.about_you; // two cards to look at
     if (p >= BOT_PACE.play && humans.some((n) => line.includes(n))) p += BOT_PACE.about_you;
     pace = Math.max(pace, p);
   }
