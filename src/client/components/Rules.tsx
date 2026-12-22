@@ -64,6 +64,7 @@ export function Rules() {
             </div>
           ))}
         </div>
+        <p className="muted mouse-only">Hold Ctrl and point at a card to enlarge it.</p>
       </Section>
 
       <Section title="Range: who can you shoot?" intro="Distance is counted in seats around the table, the shorter way. Players who are out don't count.">

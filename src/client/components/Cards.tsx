@@ -8,6 +8,9 @@ import { CARD_TEXTS, CARD_TEXTS_ABOVE, CHARACTER_TEXTS, EVENT_TEXTS, type Printe
 import * as Ev from "../../shared/events";
 import { cardArt, cardBack, cardName, characterArt, characterBack, eventArt, rankArt, roleArt, roleBack, ROLE_COLORS, suitArt } from "../ui";
 
+/** What CardZoom shows for this card (see there). */
+const zoom = (kind: string, what: unknown) => JSON.stringify([kind, what]);
+
 interface CardFaceProps {
   card: Card;
   width?: number;
@@ -87,6 +90,7 @@ export function CardFace({ card, width = 92, playable, selected, dim, onClick, o
       style={{ width, ...style }}
       {...press}
       title={title ?? cardName(card.kind)}
+      data-zoom={zoom("card", card)}
       role={onClick ? "button" : undefined}
       aria-label={cardName(card.kind)}
     >
@@ -112,7 +116,7 @@ export function LoadCount({ load }: { load: number }) {
 /** An event card of High Noon, A Fistful of Cards or Wild West Show. */
 export function EventCard({ id, width = 58, onClick }: { id: string; width?: number; onClick?: () => void }) {
   return (
-    <div className={`card event-card ${onClick ? "clickable" : ""}`} style={{ width }} onClick={onClick} role={onClick ? "button" : undefined} title={`${Ev.nameOf(id)}: ${Ev.textOf(id)}`} aria-label={`Event: ${Ev.nameOf(id)}`}>
+    <div data-zoom={zoom("event", id)} className={`card event-card ${onClick ? "clickable" : ""}`} style={{ width }} onClick={onClick} role={onClick ? "button" : undefined} title={`${Ev.nameOf(id)}: ${Ev.textOf(id)}`} aria-label={`Event: ${Ev.nameOf(id)}`}>
       <img src={eventArt(id)} alt={Ev.nameOf(id)} draggable={false} />
       <Printed text={EVENT_TEXTS[id]} width={width} />
     </div>
@@ -138,7 +142,7 @@ export function RoleCard({ role, width = 92, hidden, onClick }: { role: string; 
     );
   }
   return (
-    <div className={`card identity role-card ${onClick ? "clickable" : ""}`} style={{ width, ["--band" as string]: ROLE_COLORS[role] }} onClick={onClick} title={R.displayName(role)}>
+    <div data-zoom={zoom("role", role)} className={`card identity role-card ${onClick ? "clickable" : ""}`} style={{ width, ["--band" as string]: ROLE_COLORS[role] }} onClick={onClick} title={R.displayName(role)}>
       <div className="role-band">{R.displayName(role).toUpperCase()}</div>
       <img className="role-emblem" src={roleArt(role)} alt="" draggable={false} />
       <div className="role-foot">ROLE</div>
@@ -150,7 +154,7 @@ export function RoleCard({ role, width = 92, hidden, onClick }: { role: string; 
 export function CharacterCard({ character, width = 92, onClick, children }: { character: string; width?: number; onClick?: () => void; children?: ReactNode }) {
   const art = character ? characterArt(character) : characterBack;
   return (
-    <div className={`card identity ${onClick ? "clickable" : ""}`} style={{ width }} onClick={onClick} title={character ? Ch.displayName(character) : "Character"}>
+    <div data-zoom={character ? zoom("character", character) : undefined} className={`card identity ${onClick ? "clickable" : ""}`} style={{ width }} onClick={onClick} title={character ? Ch.displayName(character) : "Character"}>
       <img src={art} alt={character ? Ch.displayName(character) : "Character card back"} draggable={false} />
       <Printed text={CHARACTER_TEXTS[character]} width={width} />
       {children}

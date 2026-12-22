@@ -5,6 +5,7 @@ import * as C from "../../shared/cards";
 import type { Card } from "../../shared/cards";
 import type { View } from "../../shared/game";
 import { cardArt, trainArt } from "../ui";
+import { zoomOf } from "./CardZoom";
 
 export function Train({ train, onStation, onCar, onLoco }: {
   train: NonNullable<View["train"]>;
@@ -22,15 +23,15 @@ export function Train({ train, onStation, onCar, onLoco }: {
         return (
           <div className={`train-cell ${at < 0 ? "waiting" : ""}`} key={at}>
             {station ? (
-              <button className="station" onClick={() => onStation(station)} title={`${C.STATIONS[station].name}: ${C.STATIONS[station].cost}`}>
+              <button className="station" data-zoom={zoomOf("train", station)} onClick={() => onStation(station)} title={`${C.STATIONS[station].name}: ${C.STATIONS[station].cost}`}>
                 <small>{C.STATIONS[station].name}</small>
                 <b className={/[♥♦]/.test(C.STATIONS[station].short) ? "red" : ""}>{C.STATIONS[station].short}</b>
               </button>
             ) : <span className="station none" />}
             {at === train.pos ? (
-              <button className="train-car loco" onClick={onLoco} title={C.LOCOMOTIVES[train.loco].name} aria-label={`Locomotive: ${C.LOCOMOTIVES[train.loco].name}`} style={{ backgroundImage: `url(${trainArt(train.loco)})` }} />
+              <button className="train-car loco" data-zoom={zoomOf("train", train.loco)} onClick={onLoco} title={C.LOCOMOTIVES[train.loco].name} aria-label={`Locomotive: ${C.LOCOMOTIVES[train.loco].name}`} style={{ backgroundImage: `url(${trainArt(train.loco)})` }} />
             ) : car ? (
-              <button className="train-car" onClick={() => onCar(car)} title={`${C.displayName(car.kind)}: ${C.rulesText(car.kind)}`} aria-label={C.displayName(car.kind)} style={{ backgroundImage: `url(${cardArt(car.kind)})` }} />
+              <button className="train-car" data-zoom={zoomOf("card", car)} onClick={() => onCar(car)} title={`${C.displayName(car.kind)}: ${C.rulesText(car.kind)}`} aria-label={C.displayName(car.kind)} style={{ backgroundImage: `url(${cardArt(car.kind)})` }} />
             ) : <span className="train-car empty" />}
           </div>
         );

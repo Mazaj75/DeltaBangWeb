@@ -21,7 +21,8 @@ export const roleArt = (role: string) => `${ART}/roles/${role}.webp`;
 export const cardBack = `${ART}/card_back.webp`;
 export const characterBack = `${ART}/character_back.webp`;
 export const roleBack = `${ART}/role_back.webp`;
-export const bulletArt = `${ART}/bullet.webp`;
+// Drawn for the web version: the bullet.webp in the game is cropped through the tip.
+export { default as bulletArt } from "./assets/bullet.svg";
 
 const RANK_FILES: Record<number, string> = { 1: "A", 11: "J", 12: "Q", 13: "K" };
 export const rankArt = (rank: number) => `${ART}/misc/rank_${RANK_FILES[rank] ?? rank}.webp`;

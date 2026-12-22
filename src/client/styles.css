@@ -2014,3 +2014,32 @@ input:focus {
   max-width: 34vw;
   border-radius: 8px;
 }
+
+/* Ctrl + pointing at a card: the card itself, bigger, where it lies. */
+.card-zoom {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  animation: card-zoom 0.12s ease-out;
+}
+.card-zoom > .card {
+  border-radius: 14px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.75);
+}
+.card-zoom > img {
+  display: block;
+  width: 100%;
+  border-radius: 14px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.75);
+}
+@keyframes card-zoom {
+  from {
+    transform: scale(var(--from));
+  }
+}
+
+@media (hover: none) {
+  .mouse-only {
+    display: none;
+  }
+}

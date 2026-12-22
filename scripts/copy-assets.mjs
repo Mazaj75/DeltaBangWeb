@@ -34,7 +34,7 @@ for (const [folder, files] of Object.entries(expansions)) {
 for (const [set, name] of [["high_noon", "highnoon"], ["fistful", "fistfulofcards"], ["wild_west", "wildwestshow"]]) {
   cpSync(join(game, "art/bang-cards/backface", `${name}.webp`), join(out, "events", `back_${set}.webp`));
 }
-for (const file of ["card_back.webp", "character_back.webp", "role_back.webp", "bullet.webp"]) cpSync(join(game, "art", file), join(out, file));
+for (const file of ["card_back.webp", "character_back.webp", "role_back.webp"]) cpSync(join(game, "art", file), join(out, file));
 cpSync(join(game, "fonts/alfaslabone.woff2"), join(out, "alfaslabone.woff2"));
 cpSync(join(game, "fonts/ALFA-SLAB-ONE-OFL.txt"), join(out, "ALFA-SLAB-ONE-OFL.txt"));
 console.log(`copy-assets: copied the game's art and sounds into ${out}`);

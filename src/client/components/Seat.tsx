@@ -7,6 +7,7 @@ import type { Card } from "../../shared/cards";
 import { Phase, type PublicPlayer, type View } from "../../shared/game";
 import * as R from "../../shared/roles";
 import { LoadCount } from "./Cards";
+import { zoomOf } from "./CardZoom";
 import { bulletArt, cardArt, cardName, characterName, faceArt, hasPortrait, isBotName, playerName, ROLE_COLORS, ROLE_ICONS } from "../ui";
 
 export interface Callout {
@@ -67,7 +68,7 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
         </div>
       ) : null}
       <div className="seat-head">
-        <div className="avatar">{player.character ? <img src={faceArt(player.character)} className={hasPortrait(player.character) ? "" : "from-card"} alt="" draggable={false} /> : <span>?</span>}</div>
+        <div className="avatar" data-zoom={player.character ? zoomOf("character", player.character) : undefined}>{player.character ? <img src={faceArt(player.character)} className={hasPortrait(player.character) ? "" : "from-card"} alt="" draggable={false} /> : <span>?</span>}</div>
         <div className="seat-names">
           <div className="seat-name">
             {playerName(player.name)}
@@ -102,6 +103,7 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
           {inPlay.map((card) => (
             <button
               key={card.id}
+              data-zoom={zoomOf("card", card)}
               className={`mini ${isGreen(card, view) ? "green-wait" : ""}`}
               title={targetable && onTargetCard ? `Take the ${cardName(card.kind)}` : `${cardName(card.kind)}: click to see what it does`}
               onClick={(e) => {

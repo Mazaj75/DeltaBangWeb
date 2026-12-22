@@ -1,6 +1,7 @@
 // The page: menu, lobby or table, and the connection behind them.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CardZoom } from "./components/CardZoom";
 import type { View } from "../shared/game";
 import type { LobbyInfo, ServerMessage } from "../shared/room";
 import { OfflineConn, OnlineConn, type Conn } from "./conn";
@@ -166,6 +167,7 @@ export function App() {
 
   return (
     <>
+      <CardZoom />
       {screen === "menu" ? (
         <Menu
           name={name}
