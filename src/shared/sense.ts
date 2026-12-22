@@ -45,18 +45,110 @@ const KEEP_VALUE: Record<string, number> = {
   [C.DUCK]: 9, [C.FLINTLOCK]: 7, [C.QUICK_SHOT]: 7, [C.RELOADING]: 3, [C.RUST]: 3, [C.SQUAW]: 4,
 };
 
+/** How likely `by` is to attack `on`, compared with an average target, by their roles. */
+const ATTACKS: Record<string, Record<string, number>> = {
+  [R.WARDEN]: { [R.DEPUTY]: 0.7, [R.BANDIT]: 1.6, [R.DRIFTER]: 1.3 },
+  [R.DEPUTY]: { [R.WARDEN]: 0.05, [R.DEPUTY]: 0.6, [R.BANDIT]: 1.8, [R.DRIFTER]: 1.4 },
+  [R.BANDIT]: { [R.WARDEN]: 5, [R.DEPUTY]: 1.5, [R.BANDIT]: 0.4, [R.DRIFTER]: 0.9 },
+  [R.DRIFTER]: { [R.WARDEN]: 0.5, [R.DEPUTY]: 1.2, [R.BANDIT]: 1.3, [R.DRIFTER]: 1 },
+};
+/** After this many attacks on the same person, another one says nothing new. */
+const ENOUGH = 3;
+
 /**
- * Chooses who to attack among `targets`, or -1 to hold fire. Bots only know what a person at
- * the table would know: the Sheriff's role, the roles of dead players, and who has attacked
- * whom so far (state.hostility). So, like real players:
- * - the Sheriff and Deputies don't shoot blindly in the first round; they go after players who
- *   have attacked the Sheriff (or them), and only later pick someone when nobody has shown
- *   their hand. A lone lawman (the only Deputy, or a Sheriff with no Deputies) knows everyone
- *   else is an enemy and shoots freely, but in the first round makes one targeted attack at
- *   most, and not at anyone his Gatling!/Indiani! already wounded that turn;
- * - Outlaws go for the Sheriff, then for whoever defends him;
- * - the Renegade lies low in the first round, then thins out everyone but the Sheriff;
- * - everyone holds a grudge against whoever attacked them;
+ * What `seat` can make of the others: for each player, how likely they are to have each role.
+ * It uses only what a person at the table knows: their own role, the line-up, the roles shown so
+ * far and who has attacked whom. Every way to deal the hidden roles is weighed by how well it
+ * explains the attacks.
+ */
+export function readRoles(state: GameState, seat: number): Record<string, number>[] {
+  const open = (t: number) => t === seat || !state.players[t].alive || state.players[t].revealed || state.players[t].role === R.WARDEN;
+  const hidden = state.players.map((p) => p.seat).filter((t) => !open(t));
+  // Which roles are left is public; who has which is not.
+  const left: Record<string, number> = {};
+  for (const t of hidden) left[state.players[t].role] = (left[state.players[t].role] ?? 0) + 1;
+  const kinds = Object.keys(left).sort();
+  const role = state.players.map((p) => (open(p.seat) ? p.role : ""));
+  const odds = state.players.map((p): Record<string, number> => (open(p.seat) ? { [p.role]: 1 } : {}));
+  if (hidden.length === 0) return odds;
+  const attacks: [number, number, number][] = [];
+  state.hostility.forEach((row, by) => row.forEach((n, on) => {
+    if (n > 0 && by !== seat && (role[by] === "" || role[on] === "")) attacks.push([by, on, Math.min(n, ENOUGH)]);
+  }));
+  let total = 0;
+  const deal = (i: number) => {
+    if (i < hidden.length) {
+      for (const k of kinds) {
+        if (left[k] === 0) continue;
+        left[k]--;
+        role[hidden[i]] = k;
+        deal(i + 1);
+        left[k]++;
+      }
+      role[hidden[i]] = "";
+      return;
+    }
+    let weight = 1;
+    for (const [by, on, n] of attacks) weight *= (ATTACKS[role[by]]?.[role[on]] ?? 1) ** n;
+    total += weight;
+    for (const t of hidden) odds[t][role[t]] = (odds[t][role[t]] ?? 0) + weight;
+  };
+  deal(0);
+  for (const t of hidden) for (const k of kinds) odds[t][k] = (odds[t][k] ?? 0) / total;
+  return odds;
+}
+
+/** What `seat` gains if `t`, with that role, loses a life point; below 0 it hurts their own side. */
+function gain(state: GameState, seat: number, t: number, role: string): number {
+  const me = state.players[seat].role;
+  const last = state.players[t].hp <= 1;
+  if (me === R.WARDEN || me === R.DEPUTY) {
+    if (role === R.WARDEN) return -9;
+    // The Sheriff loses all his cards with a Deputy.
+    if (role === R.DEPUTY) return last ? (me === R.WARDEN ? -4 : -2.5) : -1.1;
+    return (role === R.BANDIT ? 1 : 0.7) * (last ? 1.5 : 1);
+  }
+  if (me === R.BANDIT) {
+    if (role === R.WARDEN) return 2 + (state.players[t].maxHp - state.players[t].hp) * 0.5;
+    if (role === R.BANDIT) return last ? -2 : -1;
+    return (role === R.DEPUTY ? 0.7 : 0.1) * (last ? 1.3 : 1);
+  }
+  // The Renegade needs both sides to wear each other down, and the Sheriff to go last.
+  const standing = state.players.filter((p) => p.alive && !p.ghost && p.seat !== seat);
+  if (role === R.WARDEN) return standing.length === 1 ? 3 : -9;
+  const law = standing.filter((p) => p.role === R.WARDEN || p.role === R.DEPUTY).length; // public: the line-up and the dead
+  const others = standing.length - law;
+  const ahead = role === R.DEPUTY ? law > others : others >= law;
+  return ahead || others === 0 ? 1 : 0.1;
+}
+
+/** What `seat` can expect from `t` losing a life point, not knowing their role for sure. */
+function expected(state: GameState, seat: number, t: number, odds: Record<string, number>): number {
+  // The longer nobody shows their hand, the more of a risk they take: a table where everyone waits
+  // for the others would never finish. (Someone sure to be on their side is never worth it.)
+  const rounds = state.turnNumber / state.players.length;
+  const care = Math.max(0.1, 1 - Math.max(0, rounds - 4) * 0.12);
+  return Object.entries(odds).reduce((sum, [role, chance]) => {
+    const g = gain(state, seat, t, role);
+    return sum + chance * (g < 0 && role !== R.WARDEN ? g * care : g);
+  }, 0);
+}
+
+/** Whether something that hits everybody else (a Gatling!, Indiani!) does more good than harm. */
+export function worthHittingAll(state: GameState, seat: number): boolean {
+  if (state.freeForAll() || state.threePlayer) return true;
+  const roles = readRoles(state, seat);
+  return state.players.reduce((sum, p) => (p.seat === seat || !p.alive || p.ghost ? sum : sum + expected(state, seat, p.seat, roles[p.seat])), 0) > 0;
+}
+
+/**
+ * Chooses who to attack among `targets`, or -1 to hold fire: whoever is most worth hitting, going
+ * by readRoles. On top of that:
+ * - the Sheriff and Deputies don't shoot blindly in the first round, only at someone who has
+ *   attacked them or the Sheriff. A lone lawman (the only Deputy, or a Sheriff with no Deputies)
+ *   knows everyone else is an enemy and shoots freely, but in the first round makes one targeted
+ *   attack at most, and not at anyone his Gatling!/Indiani! already wounded that turn;
+ * - the Renegade doesn't start fights in the first round;
  * - ties are broken differently each turn, so one seat isn't picked over and over.
  */
 export function pickEnemy(state: GameState, seat: number, targets: number[]): number {
@@ -64,54 +156,28 @@ export function pickEnemy(state: GameState, seat: number, targets: number[]): nu
   const warden = state.wardenSeat();
   const hostile = (from: number, to: number) => state.hostility[from]?.[to] ?? 0;
   const firstRound = state.turnNumber <= state.players.length;
-  // How much `t` has acted against the Sheriff, and for him (attacking his attackers).
-  const againstLaw = (t: number) => hostile(t, warden);
-  const forLaw = (t: number) =>
-    state.players.reduce((sum, _p, other) => sum + (againstLaw(other) > 0 ? hostile(t, other) : 0), 0);
+  const open = targets.filter((t) => t !== seat && state.players[t].alive && !state.players[t].ghost);
 
   // Wild West Show: it is everyone for themselves.
-  if (state.freeForAll()) {
-    const open = targets.filter((t) => t !== seat && state.players[t].alive && !state.players[t].ghost);
-    return open.sort((a, b) => state.players[a].hp - state.players[b].hp)[0] ?? -1;
-  }
+  if (state.freeForAll()) return open.sort((a, b) => state.players[a].hp - state.players[b].hp)[0] ?? -1;
+  // Three players: everyone's role is known, and one of the others is the one to eliminate.
+  if (state.threePlayer) return open.find((t) => state.players[t].role === R.THREE_PLAYER_GOAL[me.role]) ?? open[0] ?? -1;
 
-  const lawful = me.role === R.WARDEN || me.role === R.DEPUTY;
+  const lone = isLoneLawman(state, seat);
+  const roles = readRoles(state, seat);
   const scored: [number, number][] = [];
-  for (const t of targets) {
-    const them = state.players[t];
-    if (!them.alive || them.ghost || t === seat) continue;
-    const known = t === warden ? R.WARDEN : "";
-    let score = 2 * hostile(t, seat); // a grudge
-    if (lawful) {
-      if (known === R.WARDEN) continue; // never shoot the Sheriff
-      score += (me.role === R.WARDEN ? 3 : 1.5) * againstLaw(t) - forLaw(t);
-      // A lone lawman knows everyone but the Sheriff is against him, so he shoots freely, but
-      // in the first round he wounds at most one player, once.
-      if (isLoneLawman(state, seat)) {
-        if (firstRound && attacksThisRound(state, seat) > 0) continue;
-        // ...and doesn't shoot someone his Gatling! or Indiani! already wounded this turn.
-        if (firstRound && woundedByMeThisTurn(state, seat).includes(t)) continue;
-        score += 1;
-      } else if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
-    } else if (me.role === R.BANDIT) {
-      if (known === R.WARDEN) score += 6 + (them.maxHp - them.hp);
-      else score += 2 * forLaw(t) - 2 * againstLaw(t);
-      // Fellow attackers of the Sheriff are probably fellow Outlaws: leave them alone.
-      if (known !== R.WARDEN && againstLaw(t) > 0 && hostile(t, seat) === 0) continue;
-    } else {
-      // Renegade: thin out the others, keep the Sheriff for last, and don't start fights in
-      // the first round.
-      if (known === R.WARDEN && state.standingCount() > 2) continue;
-      if (score <= 0 && firstRound) continue;
-      score += 1;
+  for (const t of open) {
+    if (firstRound && me.role !== R.BANDIT) {
+      if (lone) {
+        if (attacksThisRound(state, seat) > 0 || woundedByMeThisTurn(state, seat).includes(t)) continue;
+      } else if (hostile(t, seat) === 0 && (me.role === R.DRIFTER || hostile(t, warden) === 0)) continue;
     }
-    // Finishing off a wounded enemy is worth a little, but not enough to gang up for no reason.
-    score += (them.maxHp - them.hp) * 0.25;
-    scored.push([t, score]);
+    const score = expected(state, seat, t, roles[t]);
+    if (score > 0) scored.push([t, score]);
   }
   if (scored.length === 0) return -1;
   const top = Math.max(...scored.map(([, sc]) => sc));
-  const best = scored.filter(([, sc]) => top - sc < 0.5).map(([t]) => t);
+  const best = scored.filter(([, sc]) => top - sc < 0.1).map(([t]) => t);
   return best[(state.turnNumber * 7 + seat * 3) % best.length];
 }
 
@@ -152,4 +218,9 @@ export function bestIndex(cards: Card[]): number {
     if (keepValue(c.kind) > keepValue(cards[best].kind)) best = i;
   });
   return best;
+}
+
+/** How much a bot would like to draw a card: cards that bring cards come first. */
+export function wantValue(kind: string): number {
+  return kind === C.WAGON ? 11 : kind === C.STAGECOACH ? 10 : kind === C.BARREL ? 9.5 : kind === C.MUSTANG ? 7.5 : keepValue(kind);
 }

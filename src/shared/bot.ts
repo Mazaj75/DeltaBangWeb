@@ -9,7 +9,7 @@ import * as Ch from "./characters";
 import * as F from "./feats";
 import { GameState, Phase, REASON_EMPORIO, RANDOM_HAND_CARD, type Action, type PlayerState } from "./game";
 import type { Card } from "./cards";
-import { keepValue, pickEnemy, worstIndex } from "./sense";
+import { keepValue, pickEnemy, worstIndex, worthHittingAll, wantValue } from "./sense";
 import * as R from "./roles";
 
 /** Order in which a bot tries to play its cards during its turn. */
@@ -69,7 +69,7 @@ function chooseDraw(state: GameState, seat: number): Action {
     }
     case Ch.KIT_CARLSON: {
       let best = state.kitLook[0];
-      for (const card of state.kitLook) if (keepValue(card.kind) > keepValue(best.kind)) best = card;
+      for (const card of state.kitLook) if (wantValue(card.kind) > wantValue(best.kind)) best = card;
       return { type: "kit_take", card_id: best.id };
     }
     case Ch.PEDRO_RAMIREZ:
@@ -93,7 +93,7 @@ function chooseResponse(state: GameState, seat: number): Action {
     // General Store: take the most useful revealed card.
     const cards: Card[] = state.pending.cards;
     let best = cards[0];
-    for (const card of cards) if (keepValue(card.kind) > keepValue(best.kind)) best = card;
+    for (const card of cards) if (wantValue(card.kind) > wantValue(best.kind)) best = card;
     return { type: "take_revealed", card_id: best.id };
   }
   if (String(state.pending.reason ?? "") === "brawl") {
@@ -157,13 +157,20 @@ function choosePlay(state: GameState, seat: number): Action {
       if (targets.length === 0) return { type: "play", card_id: card.id };
       const ghost = [C.HEIST, C.SABOTAGE, C.SQUAW].includes(kind) ? ghostToRemove(state, seat, targets) : null;
       if (ghost) return { type: "play", card_id: card.id, ...ghost };
-      const target = pickEnemy(state, seat, targets);
+      // A Duello! only with as many BANG! cards as they are likely to have.
+      const fair = kind === C.STANDOFF ? targets.filter((t) => shotsIn(state, seat, card.id) >= Math.ceil(state.players[t].hand.length / 3)) : targets;
+      const target = pickEnemy(state, seat, fair);
       if (target === -1) continue;
       const pair = kind === C.AIM ? { extra_card_id: me.hand.find((c) => c.kind === C.SHOT)!.id } : {};
       return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target, kind === C.SQUAW), ...pair };
     }
   }
   return forcedPlay(state, seat) ?? chooseFeat(state, seat) ?? { type: "end_turn" };
+}
+
+/** The BANG! cards (or what counts as one) in the bot's hand, without the card being played. */
+function shotsIn(state: GameState, seat: number, without: number): number {
+  return state.players[seat].hand.filter((c) => c.id !== without && state.playKindOf(seat, c) === C.SHOT).length;
 }
 
 /** Law of the West: a card that must be played, even if the bot would rather not. */
@@ -239,6 +246,7 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
     return C.weaponRange(kind) > state.weaponRange(seat);
   }
   if ([C.SALOON, C.TONIC, C.LAST_CALL, C.NIP].includes(kind)) return me.hp < me.maxHp;
+  if (kind === C.VOLLEY || kind === C.STAMPEDE) return worthHittingAll(state, seat);
   if (kind === C.RUST) return state.players.some((p) => p.seat !== seat && p.alive && state.pool(p) > 0);
   return true;
 }
@@ -257,17 +265,18 @@ function ghostToRemove(state: GameState, seat: number, targets: number[]): { tar
   return null;
 }
 
-/** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */
+/** For Panico!/Cat Balou: a Barrel or Mustang, else a card from their hand (it may be the Mancato!
+ *  they need), else whatever is in front of them. */
 function pickCardToTake(state: GameState, target: number, inPlayOnly = false): number {
   const them = state.players[target];
-  if (them.weapon) return them.weapon.id;
+  const all = them.takeableEquipment();
+  const shield = all.find((c) => c.kind === C.BARREL) ?? all.find((c) => c.kind === C.MUSTANG);
+  if (shield) return shield.id;
+  if (!inPlayOnly && them.hand.length > 0) return RANDOM_HAND_CARD;
   // Not what only hurts them.
   const bad = [C.JAIL, C.DYNAMITE, C.RATTLESNAKE, C.BOMB, C.BOUNTY];
-  const all = them.takeableEquipment();
-  const good = all.filter((c) => !bad.includes(c.kind));
-  const eq = good.length > 0 ? good : inPlayOnly || them.hand.length === 0 ? all : [];
-  if (eq.length > 0) return eq[0].id;
-  return RANDOM_HAND_CARD;
+  const good = all.find((c) => !bad.includes(c.kind));
+  return them.weapon?.id ?? (good ?? all[0])?.id ?? RANDOM_HAND_CARD;
 }
 
 function findKindById(hand: Card[], id: number): string {
