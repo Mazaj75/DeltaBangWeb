@@ -8,6 +8,7 @@ import { GameState } from "../../shared/game";
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { ONLINE_AVAILABLE } from "../conn";
+import { useInstall } from "../install";
 
 export interface OfflineSettings {
   seats: number;
@@ -29,6 +30,8 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   const [tab, setTab] = useState<"bots" | "online">(joinCode ? "online" : "bots");
   const [code, setCode] = useState(joinCode);
   const [rules, setRules] = useState(false);
+  const app = useInstall();
+  const [installHelp, setInstallHelp] = useState(false);
   const [offline, setOffline] = useState<OfflineSettings>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("db.offline") ?? "null");
@@ -151,7 +154,20 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
 
       <footer className="menu-foot">
         <button className="btn ghost" onClick={() => setRules(true)}>How to play</button>
+        {app.state !== "none" ? (
+          <button className="btn ghost" onClick={() => (app.state === "ready" ? void app.install() : setInstallHelp(true))}>Install app</button>
+        ) : null}
       </footer>
+
+      {installHelp ? (
+        <Overlay title="Install app" onClose={() => setInstallHelp(false)} width={460}>
+          <ol className="install-steps">
+            <li>Open this page in Chrome itself, not inside another app.</li>
+            <li>Tap the ⋮ menu in Chrome.</li>
+            <li>Tap <b>Add to Home screen</b>, then <b>Install</b>.</li>
+          </ol>
+        </Overlay>
+      ) : null}
 
       {rules ? (
         <Overlay title="How to play" onClose={() => setRules(false)} width={860}>

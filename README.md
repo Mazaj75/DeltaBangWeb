@@ -64,3 +64,11 @@ Settings: `PORT` (default 8080), `HOST` (default 0.0.0.0), `BOT_DELAY_MS` (defau
 
 Game design and the Godot version: mathew1521. Card and character art: BANG! by dV Giochi.
 Title font: Alfa Slab One (SIL Open Font License, `public/game/ALFA-SLAB-ONE-OFL.txt`). Body font: Special Elite (Apache 2.0, via Fontsource).
+
+## Install as an app
+
+The site is an installable web app. On Android, open it in Chrome and tap **Install app** at the
+bottom of the menu (or ⋮ → Add to Home screen → Install). It plays offline against bots, and it
+looks for a new version when it opens, when it comes back to the front and every 5 minutes; it
+updates itself in the menu, never during a game. The icon and manifest are in `public/`, the
+service worker is `src/client/sw-template.js`.

@@ -15,9 +15,29 @@ import * as C from "./cards";
 
 export const MAX_ROSTER = 8;
 export const MAX_NAME_LENGTH = 16;
-/** Base pause before a bot acts. Each kind of move scales it (BOT_PACE). */
+/** Base pause before a bot acts, scaled by what there is to read first (readingPace). */
 export const DEFAULT_BOT_DELAY = 1000;
-export const BOT_PACE = { turn_start: 2.0, play: 1.7, respond: 1.4, discard: 1.0 };
+export const BOT_PACE = { silent: 0.35, routine: 0.8, turn_start: 1.4, play: 1.6, attack: 2.1, out: 3.0, about_you: 0.4 };
+
+/**
+ * How long to leave the last step on the table before a bot moves on, from the log lines it
+ * added: shots, hits and dodges stay longest (a bit more when they are about a human), drawing
+ * and discarding hardly pause, so the bots are easy to follow without a wait.
+ */
+export function readingPace(lines: string[], humans: string[]): number {
+  if (lines.length === 0) return BOT_PACE.silent;
+  let pace = 0;
+  for (const line of lines) {
+    let p = BOT_PACE.play;
+    if (/ is out\b/.test(line)) p = BOT_PACE.out;
+    else if (/^Turn \d+:/.test(line)) p = BOT_PACE.turn_start;
+    else if (/ must discard | draws from the deck| from the General Store/.test(line)) p = BOT_PACE.routine;
+    else if (/ shoots | is hit|dodges|misses|challenges|fires|backs down|trampled|flips the|explodes| Jail in front|plays (Panico!|Cat Balou|Indiani!|Gatling!)/.test(line)) p = BOT_PACE.attack;
+    if (p >= BOT_PACE.play && humans.some((n) => line.includes(n))) p += BOT_PACE.about_you;
+    pace = Math.max(pace, p);
+  }
+  return pace;
+}
 /** Milliseconds before a silent human is played by a bot. */
 export const AFK_TIMEOUT = 60_000;
 /** Milliseconds to choose a character before a bot picks for you. */
@@ -98,7 +118,8 @@ export class Room {
   /** Seats whose human left mid-game, by lower-case name, so they can rejoin. */
   leftSeats = new Map<string, number>();
   botDelay: number;
-  private pacedTurn = -1;
+  /** log total when the last bot pause was set: later lines are what there is to read. */
+  private pacedLog = 0;
   private botTimer: unknown = null;
   private afkTimer: unknown = null;
   private closed = false;
@@ -174,7 +195,7 @@ export class Room {
     this.seatOwners = order.map((e) => e.id);
     this.leftSeats.clear();
     this.autopilotSeat = -1;
-    this.pacedTurn = -1;
+    this.pacedLog = 0;
     this.pickForBots();
     for (const m of this.members) if (m.connected) this.deliver(m.id, { t: "started" });
     this.broadcastLobby();
@@ -316,13 +337,10 @@ export class Room {
 
   private botPace(): number {
     const state = this.state!;
-    if (state.phase === Phase.RESPOND) return BOT_PACE.respond;
-    if (state.phase === Phase.DISCARD) return BOT_PACE.discard;
-    if (state.turnNumber !== this.pacedTurn) {
-      this.pacedTurn = state.turnNumber;
-      return BOT_PACE.turn_start;
-    }
-    return BOT_PACE.play;
+    const fresh = Math.min(state.logTotal - this.pacedLog, state.logLines.length);
+    this.pacedLog = state.logTotal;
+    const humans = state.players.filter((_, seat) => this.seatOwners[seat] !== "").map((p) => p.name);
+    return readingPace(fresh > 0 ? state.logLines.slice(-fresh) : [], humans);
   }
 
   private onBotTimer(): void {

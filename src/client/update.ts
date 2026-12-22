@@ -18,8 +18,15 @@ async function check(): Promise<void> {
   }
 }
 
+/** Checks when the app opens, when it comes back to the front, and every 5 minutes. */
 export function startUpdateCheck(): void {
+  if (import.meta.env.PROD && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {
+      // Not allowed here (e.g. a preview): the game still works, just not offline.
+    });
+  }
   void check();
+  setInterval(() => void check(), 5 * 60_000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void check();
   });

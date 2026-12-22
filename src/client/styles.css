@@ -1670,3 +1670,32 @@ input:focus {
     padding: 4px 12px 12px;
   }
 }
+
+/* Phones have no feed, so the latest move sits under the banner. Two lines are always
+   reserved: the seats must not jump when the text changes. */
+.last-move {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.install-steps {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+/* Phones: the buttons fit on one row without the game's name, which leaves more for the table. */
+@media (max-width: 560px) {
+  .top-bar .brand {
+    display: none;
+  }
+  .last-move {
+    min-height: 34px;
+    margin: -6px 0;
+  }
+}

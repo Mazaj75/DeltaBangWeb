@@ -8,6 +8,7 @@ import * as R from "../src/shared/roles";
 import * as F from "../src/shared/feats";
 import { GameState, Phase, BANDIT_BOUNTY, MIN_PLAYERS, MAX_PLAYERS, type Action } from "../src/shared/game";
 import { chooseAction } from "../src/shared/bot";
+import { BOT_PACE, readingPace } from "../src/shared/room";
 
 const SIMULATED_GAMES = 400;
 const MAX_ACTIONS_PER_GAME = 5000;
@@ -1514,4 +1515,12 @@ test("a Sheriff with no Deputies shoots in the first round, but tamely", () => {
     return;
   }
   throw new Error("no deal with a target in range");
+});
+
+test("bots wait for what there is to read, not for dull steps", () => {
+  expect(readingPace([], ["Jakub"])).toBe(BOT_PACE.silent);
+  expect(readingPace(["Dusty draws from the deck."], ["Jakub"])).toBe(BOT_PACE.routine);
+  expect(readingPace(["Dusty equips a Barrel."], ["Jakub"])).toBeLessThanOrEqual(BOT_PACE.attack);
+  expect(readingPace(["Dusty shoots at Mesa!"], ["Jakub"])).toBe(BOT_PACE.attack);
+  expect(readingPace(["Dusty shoots at Jakub!"], ["Jakub"])).toBe(BOT_PACE.attack + BOT_PACE.about_you);
 });

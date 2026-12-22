@@ -619,6 +619,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           </div>
         ) : null}
       </div>
+      {phone && view.phase !== Phase.CHOOSE_CHARACTER ? (
+        <div className="last-move">
+          {feed[0] ? <LogLine key={view.log_total} line={feed[0]} names={players.map((p) => p.name)} myName={me.name} faded={0} /> : null}
+        </div>
+      ) : null}
       {view.gold_rush && view.market.length ? (
         <div className="market" title="Gold Rush: equipment for sale">
           <span className="market-label">Market · heap ◆{view.gold_heap}</span>
