@@ -221,6 +221,14 @@ export const CHARACTER_DATA: Record<string, CharacterInfo> = {
   "mexicali_kid": {"name": "Mexicali Kid", "hp": 4, "text": "Once during his turn, he may pay 2 Loads to shoot an extra BANG! (no card required)."},
   "ms_abigail": {"name": "Ms. Abigail", "hp": 4, "text": "She may ignore brown cards of value J, Q, K and A if she is the only target."},
   "red_ringo": {"name": "Red Ringo", "hp": 5, "text": "He starts with 4 Loads. Once during his turn, he may move up to 2 Loads from here to his cards."},
+  "benny_brawler": {"name": "Benny Brawler", "hp": 4, "text": "During his turn, he may take any number of Railcars from the train, paying for each."},
+  "evan_babbit": {"name": "Evan Babbit", "hp": 4, "text": "When he is the target of a BANG! card, he may discard a card of the same suit to turn it on another player at distance 1 from him."},
+  "jimmy_texas": {"name": "Jimmy Texas", "hp": 4, "text": "At the end of his turn, he draws 1 card."},
+  "manuelita": {"name": "Manuelita", "hp": 4, "text": "Each time the train reaches the End of the Line, she draws 2 cards."},
+  "sancho": {"name": "Sancho", "hp": 3, "text": "Once during his turn, he may take 1 Railcar from the train for free."},
+  "sgt_blaze": {"name": "Sgt. Blaze", "hp": 5, "text": "When he targets several players with a card or an effect, he may exempt one of them."},
+  "shade_oconnor": {"name": "Shade O'Connor", "hp": 4, "text": "Each time the train advances out of his turn, he may discard 1 card from his hand to draw 1 card."},
+  "zippy_roy": {"name": "Zippy Roy", "hp": 5, "text": "Once during his turn, he may advance the train 1 Station."},
 };
 
 /** Bang! Legends: "text" is the normal side (A), "legend" the legend side (B). */

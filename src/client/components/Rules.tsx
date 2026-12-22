@@ -88,6 +88,7 @@ export function Rules() {
         <ul className="rules-notes">
           <li><b>Out of health?</b> A Birra in your hand is drunk automatically to save you (not when only 2 players are left).</li>
           <li><b>Bounty</b> Whoever eliminates an Outlaw draws 3 cards.</li>
+          <li><b>Shadow-Gunslingers</b> With this variant on, eliminated players come back for each of their turns with no life points, 2 cards and their abilities, then leave again. A Renegade joins the side with more roles face up, the Outlaws on a tie.</li>
           <li><b>Friendly fire</b> A Sheriff who eliminates their own Deputy discards every card.</li>
           <li><b>Away from the table</b> After 60 seconds without a move, a bot plays for you until you act again.</li>
           <li><b>Dropped out?</b> Join the same table again with the same name and you get your seat back.</li>
@@ -152,6 +153,19 @@ export function Rules() {
       </Section>
       ) : null}
 
+      {!filter || filter === C.SET_TRAIN ? (
+      <Section title="The train (The Great Train Robbery)" intro="">
+        <ul className="rules-notes">
+          <li><b>The line</b> As many Stations as players, and a Locomotive with 3 Railcars behind it. It moves on 1 Station at the start of each of the Sheriff's turns.</li>
+          <li><b>Taking a Railcar</b> Once in your turn, pay what the Station asks to take the Railcar standing there. You can pay from your hand or with cards in front of you.</li>
+          <li><b>Advancing</b> Just before that you may move the train 1 Station for free, but then you must take a Railcar.</li>
+          <li><b>Railcars</b> count as blue cards. Panico! and the like can take them, but they never go into a hand: they go in front of whoever takes them.</li>
+          <li><b>End of the Line</b> When the Locomotive passes the last Station, its effect hits everyone. Then it is turned over and a new line is laid out.</li>
+          {Object.values(C.LOCOMOTIVES).map((l) => <li key={l.name}><b>{l.name}</b> {l.text}</li>)}
+          {Object.values(C.STATIONS).map((s) => <li key={s.name}><b>{s.name}</b> {s.cost}.</li>)}
+        </ul>
+      </Section>
+      ) : null}
       {!filter || filter === C.SET_ARMED ? (
       <Section title="Loads (Armed & Dangerous)" intro="">
         <ul className="rules-notes">

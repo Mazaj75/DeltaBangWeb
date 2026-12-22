@@ -5,7 +5,7 @@
 // indexes into CARD_DATA for everything else (name, rules text, type, ...).
 
 import { CARD_DATA } from "./data_cards";
-import { PRINTED_ARMED, PRINTED_BASE, PRINTED_DODGE_CITY, PRINTED_VALLEY } from "./printed";
+import { PRINTED_ARMED, PRINTED_BASE, PRINTED_DODGE_CITY, PRINTED_TRAIN, PRINTED_VALLEY } from "./printed";
 
 export type CardType = "action" | "equipment" | "weapon";
 /** Who a card may be aimed at. */
@@ -137,6 +137,39 @@ export const RELOADING = "reloading";
 export const RUST = "rust";
 export const SQUAW = "squaw";
 
+// --- The Great Train Robbery -----------------------------------------------
+export const CACTUS = "cactus";
+export const EVADED = "evaded";
+export const FULL_STEAM = "full_steam";
+export const KNIFE_REVOLVER = "knife_revolver";
+export const MONEY_BAG = "money_bag";
+export const MOST_WANTED = "most_wanted";
+export const NEXT_STOP = "next_stop";
+export const SWITCH = "switch";
+export const TRAIN_ROBBERY = "train_robbery";
+export const WATER_TOWER = "water_tower";
+export const MAP = "map";
+export const REFUND = "refund";
+export const STRONGBOX = "strongbox";
+export const DRAGOON = "dragoon";
+// The Railcars
+export const RC_BAGGAGE = "rc_baggage";
+export const RC_CABOOSE = "rc_caboose";
+export const RC_CATTLE = "rc_cattle";
+export const RC_CIRCUS = "rc_circus";
+export const RC_COAL = "rc_coal";
+export const RC_DINING = "rc_dining";
+export const RC_EXPRESS = "rc_express";
+export const RC_GHOST_CAR = "rc_ghost_car";
+export const RC_LOUNGE = "rc_lounge";
+export const RC_LUMBER = "rc_lumber";
+export const RC_MAIL = "rc_mail";
+export const RC_OBSERVATION = "rc_observation";
+export const RC_PASSENGER = "rc_passenger";
+export const RC_PRISONER = "rc_prisoner";
+export const RC_PRIVATE = "rc_private";
+export const RC_SLEEPER = "rc_sleeper";
+
 /** Gold Rush equipment kinds (24 cards). */
 export const GOLD_KINDS = [
   GR_SHOT, GR_BOTTLE, GR_PARDNER, GR_CORSA, GR_GUN_BELT, GR_CALUMET, GR_HORSESHOE, GR_PICKAXE,
@@ -157,7 +190,10 @@ export const SET_FISTFUL = "fistful";
 export const SET_WILD_WEST = "wild_west";
 export const SET_VALLEY = "valley";
 export const SET_ARMED = "armed";
-export const ALL_SETS = [SET_BASE, SET_DODGE_CITY, SET_GOLD_RUSH, SET_LEGENDS, SET_HIGH_NOON, SET_FISTFUL, SET_WILD_WEST, SET_VALLEY, SET_ARMED];
+export const SET_TRAIN = "train";
+/** Not cards but a way to play: eliminated players come back for their turns (Gold Rush rulebook). */
+export const SET_SHADOW = "shadow";
+export const ALL_SETS = [SET_BASE, SET_DODGE_CITY, SET_GOLD_RUSH, SET_LEGENDS, SET_HIGH_NOON, SET_FISTFUL, SET_WILD_WEST, SET_VALLEY, SET_ARMED, SET_TRAIN, SET_SHADOW];
 export const SET_NAMES: Record<string, string> = {
   [SET_BASE]: "Base game",
   [SET_DODGE_CITY]: "Dodge City",
@@ -168,6 +204,8 @@ export const SET_NAMES: Record<string, string> = {
   [SET_WILD_WEST]: "Wild West Show",
   [SET_VALLEY]: "The Valley of Shadows",
   [SET_ARMED]: "Armed & Dangerous",
+  [SET_TRAIN]: "The Great Train Robbery",
+  [SET_SHADOW]: "Shadow-Gunslingers",
 };
 /** The cards each set shuffles into the deck. */
 const PRINTED: Record<string, Record<string, [number, string][]>> = {
@@ -175,6 +213,7 @@ const PRINTED: Record<string, Record<string, [number, string][]>> = {
   [SET_DODGE_CITY]: PRINTED_DODGE_CITY,
   [SET_VALLEY]: PRINTED_VALLEY,
   [SET_ARMED]: PRINTED_ARMED,
+  [SET_TRAIN]: PRINTED_TRAIN,
 };
 
 export const CARDS = CARD_DATA;
@@ -216,6 +255,7 @@ export function buildDeck(sets: string[] = [SET_BASE]): Card[] {
 export function deckSize(sets: string[] = [SET_BASE]): number {
   let total = buildDeck(sets).length;
   if (sets.includes(SET_GOLD_RUSH)) total += buildEquipment(0).length;
+  if (sets.includes(SET_TRAIN)) total += RAILCARS.length;
   return total;
 }
 
@@ -267,5 +307,39 @@ export const PLACED_KINDS = [JAIL, RATTLESNAKE, BOUNTY, BOMB, GHOST];
 /** The set whose deck a card comes from. */
 export function setOf(kind: string): string {
   if (isGold(kind)) return SET_GOLD_RUSH;
+  if (isRailcar(kind)) return SET_TRAIN;
   return Object.keys(PRINTED).find((set) => kind in PRINTED[set]) ?? SET_BASE;
 }
+
+/** The Railcars: blue cards with a deck of their own. They never go into a hand. */
+export const RAILCARS = [RC_BAGGAGE, RC_CABOOSE, RC_CATTLE, RC_CIRCUS, RC_COAL, RC_DINING, RC_EXPRESS, RC_GHOST_CAR, RC_LOUNGE, RC_LUMBER, RC_MAIL, RC_OBSERVATION, RC_PASSENGER, RC_PRISONER, RC_PRIVATE, RC_SLEEPER];
+export function isRailcar(kind: string): boolean {
+  return RAILCARS.includes(kind);
+}
+
+export interface StationInfo {
+  name: string;
+  /** What it costs to take the Railcar standing there. */
+  cost: string;
+  /** The same in a sign or two, for the small picture of the line. */
+  short: string;
+}
+export const STATIONS: Record<string, StationInfo> = {
+  boom_town: { name: "Boom Town", cost: "Discard a BANG! card", short: "BANG!" },
+  catico: { name: "Catico", cost: "Discard a Cat Balou or a Panico!", short: "Cat/P." },
+  creepy_creek: { name: "Creepy Creek", cost: "Discard a card of Spades", short: "♠" },
+  crowns_hole: { name: "Crown's Hole", cost: "Discard a Birra", short: "Birra" },
+  deathwood: { name: "Deathwood", cost: "Discard a blue card", short: "Blue" },
+  dodgeville: { name: "Dodgeville", cost: "Discard a Mancato!", short: "Manc." },
+  fort_wroth: { name: "Fort Wroth", cost: "Discard a 10, J, Q, K or A", short: "10–A" },
+  frisco: { name: "Frisco", cost: "Discard a card of Clubs", short: "♣" },
+  miners_oath: { name: "Miner's Oath", cost: "Discard a card of Diamonds", short: "♦" },
+  san_tafe: { name: "San Tafe", cost: "Discard a card of Hearts", short: "♥" },
+  tombrock: { name: "Tombrock", cost: "Lose 1 life point (not your last one)", short: "−1 HP" },
+  virginia_town: { name: "Virginia Town", cost: "Discard any 2 cards", short: "Any 2" },
+  yooma: { name: "Yooma", cost: "Discard a card from 2 to 9", short: "2–9" },
+};
+export const LOCOMOTIVES: Record<string, { name: string; text: string }> = {
+  ironhorse: { name: "Ironhorse", text: "At the End of the Line, every player is the target of a BANG!. Nobody is responsible for the damage." },
+  leland: { name: "Leland", text: "At the End of the Line: a General Store, starting with the player whose turn it is." },
+};

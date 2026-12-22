@@ -99,8 +99,13 @@ export class PlayerState {
   roseUsed = false;
   /** Vulture Sam came back from being a Legend: he can't become one again. */
   vultureBack = false;
-  /** Out of life points but playing: "town" for this turn (Ghost Town), "card" while a Ghost lies in front of them. */
-  ghost: "" | "town" | "card" = "";
+  /** Out of life points but playing: "town" (Ghost Town) and "shadow"
+   *  (Shadow-Gunslingers) for this turn, "card" and "car" while a Ghost or a Ghost Car lies in front of them. */
+  ghost: "" | "town" | "card" | "car" | "shadow" = "";
+  /** The Sleeper Car: the turn it was last used in. */
+  sleeperTurn = -1;
+  /** Shadow-Gunslingers: was the Renegade, and changes sides. */
+  shadowRenegade = false;
   /** Everyone has seen this player's role. */
   revealed = false;
   /** Lady Rose of Texas: loses their next turn. */
@@ -233,6 +238,8 @@ export interface View {
   events_on: boolean;
   /** Armed & Dangerous is in the game. */
   armed: boolean;
+  /** The Great Train Robbery: the Stations, where the Locomotive is, and the Railcars behind it. */
+  train: { stations: string[]; pos: number; loco: string; cars: Card[] } | null;
 }
 
 function num(a: Action, key: string, fallback: number): number {
@@ -268,7 +275,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
 
 /** Brown cards aimed at one player: some characters and the Escape can avoid them. */
 const AIMED_BROWN = [
-  C.STANDOFF, C.HEIST, C.SABOTAGE, C.RAG_TIME, C.PUNCH, C.SPRINGFIELD, C.TOMAHAWK, C.FANNING, C.ARROW, C.FLINTLOCK, C.QUICK_SHOT, C.SQUAW,
+  C.STANDOFF, C.HEIST, C.SABOTAGE, C.RAG_TIME, C.PUNCH, C.SPRINGFIELD, C.TOMAHAWK, C.FANNING, C.ARROW, C.FLINTLOCK, C.QUICK_SHOT, C.SQUAW, C.KNIFE_REVOLVER, C.SWITCH, C.TRAIN_ROBBERY,
 ];
 
 /** A "draw!" for something other than a card in play. */
@@ -303,7 +310,7 @@ export const REASON_TOLL = "toll";
 /** Cards aimed at one player that count as an attack on them. */
 const HOSTILE_KINDS = [
   C.SHOT, C.STANDOFF, C.HEIST, C.SABOTAGE, C.JAIL, C.PUNCH, C.PEPPERBOX, C.SPRINGFIELD,
-  C.RAG_TIME, C.CAN_CAN, C.TOMAHAWK, C.FANNING, C.AIM, C.ARROW, C.FLINTLOCK, C.QUICK_SHOT, C.SQUAW, C.RATTLESNAKE, C.BOMB, C.BOUNTY,
+  C.RAG_TIME, C.CAN_CAN, C.TOMAHAWK, C.FANNING, C.AIM, C.ARROW, C.FLINTLOCK, C.QUICK_SHOT, C.SQUAW, C.KNIFE_REVOLVER, C.SWITCH, C.TRAIN_ROBBERY, C.RATTLESNAKE, C.BOMB, C.BOUNTY,
 ];
 
 /** Which cards Sid Ketchum gives up first when he discards two to survive (lowest first). */
@@ -406,6 +413,16 @@ export class GameState {
   /** Flipped cards John Pain takes once the action is over. */
   private painIds: number[] = [];
   armed = false;
+  trainOn = false;
+  shadows = false;
+  stations: string[] = [];
+  /** The Station the Locomotive is at (stations.length: the End of the Line). */
+  trainPos = 0;
+  trainCars: Card[] = [];
+  railDeck: Card[] = [];
+  loco = "ironhorse";
+  /** What gave the extra turn. */
+  extraWhy = "Gold Rush";
 
   // ===========================================================================
   // Setup
@@ -477,6 +494,17 @@ export class GameState {
     this.pendingQueue = [];
     this.joshCard = null;
     this.armed = this.sets.includes(C.SET_ARMED);
+    this.shadows = this.sets.includes(C.SET_SHADOW);
+    this.trainOn = this.sets.includes(C.SET_TRAIN);
+    this.trainCars = [];
+    this.railDeck = [];
+    this.stations = [];
+    if (this.trainOn) {
+      const start = this.deck.length + this.equipDeck.length + this.equipMarket.length;
+      this.railDeck = C.RAILCARS.map((kind, i) => ({ id: start + i, kind }));
+      this.loco = this.rng.range(0, 1) === 0 ? "ironhorse" : "leland";
+      this.newLine();
+    }
     this.firstOut = -1;
     this.suppressed = -1;
     this.painIds = [];
@@ -664,6 +692,7 @@ export class GameState {
 
   /** The suit a card counts as: with the Blessing all are Hearts, with the Curse all Spades. */
   suit(card: Card): string {
+    if (!card.suit) return ""; // A Railcar.
     if (this.ev(Ev.BLESSING)) return "hearts";
     if (this.ev(Ev.CURSE)) return "spades";
     return str(card.suit);
@@ -680,9 +709,14 @@ export class GameState {
     return this.ev(Ev.LASSO) || p.seat === this.suppressed ? null : p.weapon;
   }
 
-  /** Living players, without the ghosts. */
+  /** In the game for good: not someone who is only back for a turn. A Ghost (card or Railcar) counts, as its rules say. */
+  stands(p: PlayerState): boolean {
+    return p.alive && p.ghost !== "town" && p.ghost !== "shadow";
+  }
+
+  /** Players who stand. */
   standingCount(): number {
-    return this.players.filter((p) => p.alive && p.ghost === "").length;
+    return this.players.filter((p) => this.stands(p)).length;
   }
 
   /** During Belle Star's turn, the cards in front of every other player do nothing. */
@@ -707,9 +741,12 @@ export class GameState {
     const toP = this.players[toSeat];
     if (this.works(toP, C.MUSTANG)) steps += 1;
     if (this.works(toP, C.HIDEOUT)) steps += 1;
+    if (this.works(toP, C.RC_OBSERVATION)) steps += 1;
+    if (this.works(fromP, C.RC_LUMBER)) steps += 1;
     if (!ambush && (this.is(toP, Ch.PAUL_REGRET) || this.is(toP, Ch.LEGEND_PAUL_REGRET))) steps += 1;
     if (this.works(fromP, C.SCOPE)) steps -= 1;
     if (this.works(fromP, C.BINOCULAR)) steps -= 1;
+    if (this.works(fromP, C.RC_OBSERVATION)) steps -= 1;
     if (this.is(fromP, Ch.LEGEND_ROSE_DOOLAN)) return 1;
     if (!ambush && this.is(fromP, Ch.ROSE_DOOLAN)) steps -= 1;
     return Math.max(steps, 1);
@@ -724,7 +761,7 @@ export class GameState {
   canShootAgain(seat: number): boolean {
     const p = this.players[seat];
     return (
-      this.shotsThisTurn < 1 + (this.ev(Ev.SHOOTOUT) ? 1 : 0) + Number(this.turnLog.extra_shots ?? 0) ||
+      this.shotsThisTurn < 1 + (this.ev(Ev.SHOOTOUT) ? 1 : 0) + Number(this.turnLog.extra_shots ?? 0) + (this.armedWith(p)?.kind === C.DRAGOON ? 1 : 0) ||
       this.is(p, Ch.WILLY_THE_KID) ||
       this.armedWith(p)?.kind === C.REPEATER
     );
@@ -764,6 +801,11 @@ export class GameState {
       if (ok && kind === C.JAIL) {
         ok = this.players[other].role !== R.WARDEN && !this.players[other].hasEquipment(C.JAIL);
       }
+      const them = this.players[other];
+      if (ok && kind === C.STANDOFF) ok = !this.works(them, C.RC_PRISONER);
+      if (ok && (kind === C.SHOT || kind === C.AIM)) ok = !(them.hand.length === 0 && this.works(them, C.RC_PRIVATE));
+      if (ok && kind === C.TRAIN_ROBBERY) ok = them.takeableEquipment().length > 0 || them.weapon !== null;
+      if (ok && kind === C.SWITCH) ok = [...them.takeableEquipment(), ...(them.weapon ? [them.weapon] : [])].some((c) => this.swappable(this.players[seat], them, c).length > 0);
       if (ok && kind !== C.JAIL && C.PLACED_KINDS.includes(kind)) ok = !this.players[other].hasEquipment(kind);
       // Apache Kid is unaffected by Diamonds played by others (his ability is off in a Duello!).
       if (ok && suit === "diamonds" && kind !== C.STANDOFF && this.diamondShield(this.players[other])) ok = false;
@@ -846,6 +888,7 @@ export class GameState {
 
   playKind(p: PlayerState, card: Card): string {
     const kind = card.kind;
+    if (kind === C.MONEY_BAG) return this.moneyBagKind();
     if (kind === C.DODGE && this.is(p, Ch.CALAMITY_JANET)) return C.SHOT;
     if (kind === C.DODGE && this.is(p, Ch.LEGEND_CALAMITY_JANET)) return C.SHOT;
     return kind;
@@ -856,7 +899,7 @@ export class GameState {
     if (needed === C.SHOT && this.ev(Ev.SERMON) && p.seat === this.currentSeat) return false;
     if (this.ev(Ev.SHOWDOWN) && (needed === C.SHOT || kind === C.SHOT)) return true;
     if (this.is(p, Ch.BIG_SPENCER) && kind === C.DODGE) return false;
-    if (needed === C.DODGE && (kind === C.BACKFIRE || kind === C.DUCK)) return true;
+    if (needed === C.DODGE && [C.BACKFIRE, C.DUCK, C.CACTUS, C.EVADED].includes(kind)) return true;
     if (kind === needed) return true;
     if (kind === C.SCHIVATA && needed === C.DODGE) return true;
     if (this.is(p, Ch.LEGEND_CALAMITY_JANET) && (needed === C.DODGE || needed === C.SHOT)) return true;
@@ -873,12 +916,12 @@ export class GameState {
     const kind = this.playKind(p, card);
     if (this.turnLog.boasted) return "You have boasted: now your turn ends.";
     if (this.turnLog.cuffs && this.suit(card) !== this.turnLog.cuffs) return `Handcuffs: you can only play ${capitalize(this.turnLog.cuffs)} this turn.`;
-    if (this.needsSecondCard(kind) && p.hand.length < 2) return "You need another card to discard.";
+    if (card.kind !== C.MONEY_BAG && this.needsSecondCard(kind) && p.hand.length < 2) return "You need another card to discard.";
     if (C.isEquipment(kind) || C.isWeapon(kind)) {
       if (this.ev(Ev.JUDGE)) return "The Judge: no cards can be played in front of anyone.";
       if (C.DANGEROUS_KINDS.includes(kind) && this.supply() < 3) return "There are no 3 Loads left for it.";
     }
-    if (this.isBangCard(kind) && this.ev(Ev.SERMON)) return "The Sermon: no BANG! cards during your turn.";
+    if ([C.SHOT, C.AIM].includes(kind) && this.ev(Ev.SERMON)) return "The Sermon: no BANG! cards during your turn.";
     switch (kind) {
       case C.ESCAPE:
         return "Play it when someone else's brown card (not a BANG!) is aimed at you: you will be asked.";
@@ -888,6 +931,13 @@ export class GameState {
         if (!p.hand.some((c) => c.kind === C.SHOT)) return "You need a BANG! card to go with it.";
         if (!this.canShootAgain(seat)) return "You have already fired this turn.";
         break;
+      case C.MONEY_BAG:
+        return "The top card of the discard pile is not a brown card it can copy.";
+      case C.WATER_TOWER:
+        if (this.trainOffers(p, true, false).length === 0) return "No Railcar is at a Station.";
+        break;
+      case C.TRAIN_ROBBERY:
+      case C.KNIFE_REVOLVER:
       case C.FANNING:
         if (!this.canShootAgain(seat)) return "You have already fired this turn.";
         break;
@@ -902,6 +952,8 @@ export class GameState {
       case C.SCHIVATA:
       case C.BACKFIRE:
       case C.DUCK:
+      case C.CACTUS:
+      case C.EVADED:
         return `A ${C.displayName(kind)} can only be played when you are shot.`;
       case C.SHOT:
         if (!this.canShootAgain(seat)) return "You have already fired this turn.";
@@ -947,7 +999,7 @@ export class GameState {
 
   /** Cards that use up the one BANG! card of the turn. */
   private isBangCard(kind: string): boolean {
-    return kind === C.SHOT || kind === C.AIM || kind === C.FANNING;
+    return [C.SHOT, C.AIM, C.FANNING, C.KNIFE_REVOLVER, C.TRAIN_ROBBERY].includes(kind);
   }
 
   /** The green cards that stand in for a Mancato! from the turn after they were played. */
@@ -979,6 +1031,7 @@ export class GameState {
         }
         // During Belle Star's turn the green cards in front of the others do nothing either.
         if (this.pending.needs === C.DODGE) for (const card of this.dodgeCards(p)) options[card.id] = [];
+        if (this.pending.needs === C.SHOT) for (const card of this.shotCards(p)) options[card.id] = [];
         break;
       case Phase.DISCARD:
         for (const card of p.hand) options[card.id] = [];
@@ -1133,7 +1186,7 @@ export class GameState {
   /** Every card the game knows about. Used by the tests to prove nothing is lost. */
   totalCardCount(): number {
     let total = this.deck.length + this.discardPile.length + this.kitLook.length;
-    total += this.equipDeck.length + this.equipMarket.length;
+    total += this.equipDeck.length + this.equipMarket.length + this.railDeck.length + this.trainCars.length;
     total += Array.isArray(this.pending.cards) ? this.pending.cards.length : 0;
     if (this.joshCard) total += 1;
     for (const p of this.players) total += p.hand.length + p.equipment.length + (p.weapon ? 1 : 0);
@@ -1230,6 +1283,7 @@ export class GameState {
       events: ["main", "west"].filter((pile) => this.eventNow[pile]).map((pile) => ({ id: this.eventNow[pile], left: this.eventPile[pile].length })),
       events_on: this.eventPile.main.length > 0 || this.eventPile.west.length > 0,
       armed: this.armed,
+      train: this.trainOn ? { stations: [...this.stations], pos: this.trainPos, loco: this.loco, cars: clone(this.trainCars) } : null,
     };
   }
 
@@ -1472,7 +1526,7 @@ export class GameState {
     const kind = this.playKind(p, card);
     this.takeCard(p.hand, cardId);
     this.turnLog.repeat = null;
-    if (this.needsSecondCard(kind)) this.toss(this.takeCard(p.hand, extraId)!);
+    if (card.kind !== C.MONEY_BAG && this.needsSecondCard(kind)) this.toss(this.takeCard(p.hand, extraId)!);
     if (HOSTILE_KINDS.includes(kind)) this.noteHostility(seat, target);
 
     if (C.isWeapon(kind)) {
@@ -1605,6 +1659,7 @@ export class GameState {
 
   /** A BANG! card on its way to its target. */
   private shootCard(seat: number, target: number, card: Card): void {
+    target = this.redirect(seat, target, card);
     if (this.is(this.players[target], Ch.LEGEND_PAUL_REGRET) && this.players[seat].hand.length > 0) {
       this.addLog(`${this.players[seat].name} must discard another card to shoot at ${this.players[target].name} (Paul Regret).`);
       this.ask(REASON_TOLL, "", seat, seat, { target, shot_card: card });
@@ -1687,13 +1742,18 @@ export class GameState {
     const blocker = this.cardBlocker(seat, card);
     if (blocker !== "") return blocker;
     const kind = this.playKind(this.players[seat], card);
-    if (this.needsSecondCard(kind)) {
+    if (card.kind !== C.MONEY_BAG && this.needsSecondCard(kind)) {
       if (extraId === card.id || !this.findCard(this.players[seat].hand, extraId)) return "Pick a second card to discard.";
       if (kind === C.AIM && this.findCard(this.players[seat].hand, extraId)!.kind !== C.SHOT) return "Aim goes with a BANG! card: pick that one.";
     }
     if (C.targetingOf(kind) === "none") return "";
     if (!this.getValidTargets(seat, kind, this.suit(card)).includes(target)) return `Pick a valid target for ${C.displayName(kind)}.`;
-    if (kind === C.SQUAW && !this.isInPlay(this.players[target], targetCard)) return "Pick a card in play.";
+    if (kind === C.SQUAW || kind === C.SWITCH) {
+      const them = this.players[target];
+      const theirs = [...them.takeableEquipment(), ...(them.weapon ? [them.weapon] : [])].find((c) => c.id === targetCard);
+      if (!theirs) return "Pick a card in play.";
+      if (kind === C.SWITCH && this.swappable(this.players[seat], them, theirs).length === 0) return "You have nothing in play you can swap for that.";
+    }
     if (kind === C.HEIST || kind === C.SABOTAGE || kind === C.RAG_TIME) {
       const victim = this.players[target];
       if (targetCard === RANDOM_HAND_CARD) {
@@ -1726,15 +1786,19 @@ export class GameState {
     }
     const p = this.players[seat];
     // A Mancato!, from the hand or (the turn after it was played) a green one or a Crate in front of you.
-    const card = this.pending.needs === C.DODGE ? this.dodgeCards(p).find((c) => c.id === cardId) ?? null : this.findCard(p.hand, cardId);
+    const card = this.pending.needs === C.DODGE ? this.dodgeCards(p).find((c) => c.id === cardId) ?? null : this.shotCards(p).find((c) => c.id === cardId) ?? null;
     if (!card) return this.findCard(p.hand, cardId) ? `You need a ${C.displayName(this.pending.needs)} for that.` : "You don't have that card.";
-    if (!this.countsAs(p, card.kind, this.pending.needs) && this.pending.needs !== C.DODGE) return `You need a ${C.displayName(this.pending.needs)} for that.`;
     if (this.pending.needs === C.DODGE) {
       this.dodge(p, card, Number(this.pending.attacker), reason);
       if (this.isOver()) return "";
     } else {
-      this.toss(this.takeCard(p.hand, cardId)!);
-      this.mollyDraws(p, card, reason);
+      if (this.findCard(p.hand, cardId)) {
+        this.toss(this.takeCard(p.hand, cardId)!);
+        this.mollyDraws(p, card, reason);
+      } else {
+        p.sleeperTurn = this.turnNumber; // The Sleeper Car.
+        this.toss(this.takeOwn(p, cardId)!);
+      }
     }
 
     // Named when it is not the usual card (a Sombrero, or Calamity Janet's Bang! as a Mancato!).
@@ -1746,7 +1810,10 @@ export class GameState {
         if (this.pending.dodges_left > 0) this.addLog(`${p.name} dodges, but needs one more Mancato!${other}`);
         else {
           this.addLog(`${p.name} dodges the shot${other}.`);
+          const spent = Number(this.pending.spent ?? -1);
+          const evaded = this.pending.evaded === true;
           this.missed(this.pending, p);
+          if (evaded && spent !== -1 && this.takeBack(p, spent)) this.addLog(`${p.name} takes the card that was canceled (Evaded!).`);
           this.finishRequest();
         }
         break;
@@ -1781,6 +1848,7 @@ export class GameState {
       const seat = this.seatAfter(attacker, step);
       if (this.players[seat].alive && this.players[seat].hasAnyCard()) this.pendingQueue.push(seat);
     }
+    this.pendingQueue = this.exempting(this.players[attacker], this.pendingQueue.map((seat) => this.players[seat]), "Brawl").map((o) => o.seat);
     this.pending = { reason: REASON_BRAWL, needs: "", responder: -1, attacker, card: clone(this.lastPlayedCard) };
     this.brawlNext();
   }
@@ -1873,22 +1941,18 @@ export class GameState {
 
   /** General Store: reveal one card per living player, then each takes one in turn order. */
   private startEmporio(attacker: number): void {
+    const by = this.players[attacker];
+    const players = this.exempting(by, [by, ...this.othersFrom(attacker)], "General Store");
     const revealed: Card[] = [];
-    for (let i = 0; i < this.aliveCount(); i++) {
-      if (this.deck.length === 0) this.reshuffleDiscards();
-      if (this.deck.length === 0) break;
-      revealed.push(this.deck.pop()!);
+    for (let i = 0; i < players.length; i++) {
+      const card = this.flip();
+      if (card) revealed.push(card);
     }
     if (revealed.length === 0) {
       this.addLog("The General Store is empty.");
       return;
     }
-    this.pendingQueue = [];
-    const count = this.players.length;
-    for (let step = 0; step < count; step++) {
-      const seat = this.seatAfter(attacker, step);
-      if (this.players[seat].alive) this.pendingQueue.push(seat);
-    }
+    this.pendingQueue = players.map((o) => o.seat);
     this.pending = { reason: REASON_EMPORIO, needs: "", responder: -1, attacker, cards: revealed };
     this.askNextInQueue();
   }
@@ -1907,11 +1971,11 @@ export class GameState {
   /** A Bang! from `seat` at `target`: the target needs a Mancato!. A BANG! card from Slab the
    *  Killer needs two; his other shots (Gatling!, Punch, Knife, Derringer...) need one, as the
    *  official FAQ says. A Barrel that works counts as one Mancato!. */
-  private bang(seat: number, target: number, shot: { card?: Card; damage?: number; flint?: number; dodges?: number } = {}): void {
+  private bang(seat: number, target: number, shot: { card?: Card; damage?: number; flint?: number; dodges?: number; spent?: number } = {}): void {
     const p = this.players[seat];
     const victim = this.players[target];
     if (!victim.alive || this.isOver()) return;
-    const info: Pending = { attacker: seat, bang_card: !!shot.card, damage: shot.damage ?? 1, flint: shot.flint ?? -1 };
+    const info: Pending = { attacker: seat, bang_card: !!shot.card, damage: shot.damage ?? 1, flint: shot.flint ?? -1, spent: shot.spent ?? shot.card?.id ?? shot.flint ?? -1 };
     let sure = this.is(p, Ch.LEGEND_SLAB_THE_KILLER);
     if (shot.card) sure = this.weaponTricks(p, victim, shot.card, info) || sure;
     if (shot.card && this.is(p, Ch.COLORADO_BILL)) {
@@ -2009,7 +2073,7 @@ export class GameState {
     if (kind === C.SHOT && reason === REASON_STANDOFF) {
       this.pending.molly_debt = Number(this.pending.molly_debt ?? 0) + 1;
       this.pending.molly_seat = p.seat;
-    } else if ([C.DODGE, C.SCHIVATA, C.SHOT, C.BACKFIRE, C.DUCK, C.ESCAPE].includes(kind)) {
+    } else if ([C.DODGE, C.SCHIVATA, C.SHOT, C.BACKFIRE, C.DUCK, C.ESCAPE, C.CACTUS, C.EVADED].includes(kind)) {
       this.draw(p, 1);
       this.addLog(`${p.name} draws a card (Molly Stark).`);
     }
@@ -2244,8 +2308,10 @@ export class GameState {
       const seat = this.seatAfter(attacker, step);
       // Apache Kid is unaffected by Diamonds, except in a Duello!
       const apache = suit === "diamonds" && this.diamondShield(this.players[seat]);
-      if (this.players[seat].alive && !apache) this.pendingQueue.push(seat);
+      const prisoner = brown !== null && reason === REASON_STAMPEDE && this.works(this.players[seat], C.RC_PRISONER);
+      if (this.players[seat].alive && !apache && !prisoner) this.pendingQueue.push(seat);
     }
+    this.pendingQueue = this.exempting(this.players[attacker], this.pendingQueue.map((seat) => this.players[seat]), reason === REASON_VOLLEY ? "Gatling!" : "Indiani!").map((o) => o.seat);
     this.pending = { reason, needs, responder: -1, attacker, brown: brown ? { ...brown } : null };
     this.askNextInQueue();
   }
@@ -2289,7 +2355,7 @@ export class GameState {
   continueAfterAction(): void {
     if (this.phase === Phase.GAME_OVER) return;
     // A ghost whose Ghost card is gone leaves the game again.
-    for (const p of this.players) if (p.alive && p.ghost === "card" && !p.hasEquipment(C.GHOST)) this.vanish(p);
+    for (const p of this.players) if (p.alive && ((p.ghost === "card" && !p.hasEquipment(C.GHOST)) || (p.ghost === "car" && !p.hasEquipment(C.RC_GHOST_CAR)))) this.vanish(p);
     // John Pain gets the cards of a "draw!" once what it was for is over.
     if (this.phase !== Phase.RESPOND && this.painIds.length > 0) {
       const john = this.players.find((o) => o.alive && this.is(o, Ch.JOHN_PAIN));
@@ -2336,6 +2402,12 @@ export class GameState {
   private nextTurn(skipped = false): void {
     const finished = this.currentSeat;
     const last = this.players[finished];
+    if (last.alive) {
+      for (const why of [...(this.works(last, C.STRONGBOX) ? ["Strongbox"] : []), ...(this.is(last, Ch.JIMMY_TEXAS) ? ["Jimmy Texas"] : [])]) {
+        this.draw(last, 1);
+        this.addLog(`${last.name} draws a card at the end of the turn (${why}).`);
+      }
+    }
     if (this.legendsOn && last.alive) {
       if (this.turnLog.excess) this.offerFeat(last, F.FEW_CARDS_MORE);
       // A turn lost to Jail still lets you boast.
@@ -2346,15 +2418,17 @@ export class GameState {
         if (this.turnLog.boast_pending) this.featBoastPlace(finished, { type: "", feat: open[at].kind });
       }
     }
-    if (last.ghost === "town") this.vanish(last);
+    if (last.ghost === "town" || last.ghost === "shadow") this.vanish(last);
     // Gold Rush: a Gold Rush card gives the player another turn right after this one.
     if (this.extraTurnSeat === finished && this.players[finished].alive) {
       this.extraTurnSeat = -1;
       this.extraActive = true;
-      this.addLog(`${this.players[finished].name} plays another turn (Gold Rush).`);
+      this.addLog(`${this.players[finished].name} plays another turn (${this.extraWhy}).`);
+      this.extraWhy = "Gold Rush";
       this.startTurn();
       return;
     }
+    if (this.extraTurnSeat === finished) this.extraTurnSeat = -1; // They are gone: no extra turn.
     const wasExtra = this.extraActive;
     this.extraActive = false;
     // Don Bell: at the end of his turn he draws; on a Heart or a Diamond he plays an extra turn.
@@ -2391,7 +2465,7 @@ export class GameState {
       if (p.skipTurn) {
         p.skipTurn = false;
         this.addLog(`${p.name} skips this turn (Lady Rose of Texas).`);
-        if (p.ghost === "town") this.vanish(p);
+        if (p.ghost === "town" || p.ghost === "shadow") this.vanish(p);
         continue;
       }
       this.currentSeat = at;
@@ -2426,8 +2500,23 @@ export class GameState {
     p.used = {};
     this.turnLog = { hits: [], far_bang: false, full_hit: false, feat_done: false, boast_pending: false };
     this.addLog(`Turn ${this.turnNumber}: ${p.name}'s turn.`);
+    if (this.trainOn && this.currentSeat === this.roundSeat && this.stands(p)) {
+      this.advanceTrain(1);
+      if (this.isOver()) return;
+      if (!p.alive) {
+        this.nextTurn(true);
+        return;
+      }
+    }
     if (this.startEffects(p)) return;
     if (this.resolveJudgments(p)) return;
+    if (this.works(p, C.RC_DINING) && p.hp < p.maxHp && !p.ghost) {
+      const flipped = this.judge(p, C.RC_DINING);
+      if (flipped && this.judgmentGood(C.RC_DINING, flipped)) {
+        this.heal(p, 1);
+        this.addLog(`${p.name} eats in the Dining Car and regains 1 life point.`);
+      }
+    }
     if (!this.isOver()) this.beginDraw(p);
   }
 
@@ -2601,11 +2690,11 @@ export class GameState {
 
   private judgmentGood(kind: string, card: Card): boolean {
     const suit = this.suit(card);
-    if (kind === C.JAIL || kind === C.BARREL || kind === JAIL_HEART || kind === DRAW_VENDETTA) return suit === "hearts";
-    if ([DRAW_DON_BELL, DRAW_HELENA, DRAW_JULIE, C.BOMB].includes(kind)) return suit === "hearts" || suit === "diamonds";
+    if (kind === C.JAIL || kind === C.BARREL || kind === JAIL_HEART || kind === DRAW_VENDETTA || kind === C.RC_DINING) return suit === "hearts";
+    if ([DRAW_DON_BELL, DRAW_HELENA, DRAW_JULIE, C.BOMB, C.CACTUS].includes(kind)) return suit === "hearts" || suit === "diamonds";
     if (kind === DRAW_COLORADO) return suit === "spades";
-    if (kind === C.RATTLESNAKE || kind === DRAW_TEREN) return suit !== "spades";
-    if (kind === DRAW_JOURDONNAIS) return (card.rank ?? 0) >= 11 || card.rank === 1;
+    if (kind === C.RATTLESNAKE || kind === DRAW_TEREN || kind === C.MOST_WANTED) return suit !== "spades";
+    if (kind === DRAW_JOURDONNAIS || kind === C.KNIFE_REVOLVER) return (card.rank ?? 0) >= 11 || card.rank === 1;
     return !this.isExplosive(card);
   }
 
@@ -2815,6 +2904,13 @@ export class GameState {
         this.addLog(`${p.name} stays at 1 life point and draws a card (Teren Kill).`);
       }
     }
+    if (p.hp <= 0 && this.works(p, C.RC_GHOST_CAR)) {
+      p.hp = 0;
+      p.ghost = "car";
+      p.revealed = true;
+      this.addLog(`${p.name} has no life points left, but stays in the game as a ghost (Ghost Car).`);
+      return;
+    }
     if (p.hp <= 0) {
       this.eliminate(p, source);
       return;
@@ -2928,7 +3024,9 @@ export class GameState {
     const spoils = [...p.equipment, ...(p.weapon ? [p.weapon] : []), ...p.hand];
     spoils.forEach((card, i) => {
       delete card.load;
-      vultures[i % vultures.length].hand.push(card);
+      const to = vultures[i % vultures.length];
+      if (C.isRailcar(card.kind)) to.equipment.push(card); // Railcars never go into a hand.
+      else to.hand.push(card);
     });
     p.hand = [];
     p.equipment = [];
@@ -2947,7 +3045,7 @@ export class GameState {
         return;
       }
     }
-    if (this.standingCount() === 1) this.finishThreePlayer(this.players.find((o) => o.alive && !o.ghost)!.role);
+    if (this.standingCount() === 1) this.finishThreePlayer(this.players.find((o) => this.stands(o))!.role);
   }
 
   private finishThreePlayer(role: string): void {
@@ -2960,7 +3058,7 @@ export class GameState {
 
   /** Wild West Show: the game goes on until one player is left. */
   private checkLastStanding(): boolean {
-    const left = this.players.filter((p) => p.alive && !p.ghost);
+    const left = this.players.filter((p) => this.stands(p));
     if (left.length > 1) return false;
     this.winners = `seat:${left[0]?.seat ?? -1}`;
     this.phase = Phase.GAME_OVER;
@@ -2975,7 +3073,7 @@ export class GameState {
     let outlawsAlive = 0;
     let drifterAlive = false;
     for (const p of this.players) {
-      if (!p.alive || p.ghost) continue;
+      if (!this.stands(p)) continue;
       if (p.role === R.WARDEN) wardenAlive = true;
       else if (p.role === R.BANDIT) outlawsAlive += 1;
       else if (p.role === R.DRIFTER) {
@@ -3031,6 +3129,12 @@ export class GameState {
    *  went back on the deck as it was played would draw itself, over and over.) */
   private toss(...cards: Card[]): void {
     for (const card of cards) delete card.load;
+    const cars = cards.filter((c) => C.isRailcar(c.kind));
+    if (cars.length > 0) {
+      this.railDeck.unshift(...cars);
+      cards = cards.filter((c) => !C.isRailcar(c.kind));
+      this.refillTrain();
+    }
     if (this.turnLog.mine && this.phase === Phase.DISCARD) this.deck.push(...cards);
     else this.discardPile.push(...cards);
   }
@@ -3050,6 +3154,16 @@ export class GameState {
       this.quickShot(victim.seat, by, "Henry Block");
       if (this.isOver() || !this.players[by].alive) return null;
     }
+    const refund = by !== victim.seat && this.works(victim, C.REFUND) && (cardId !== RANDOM_HAND_CARD || victim.hand.length > 0);
+    const card = this.takeFromPlayerNow(victim, cardId);
+    if (card && refund) {
+      this.draw(victim, 1);
+      this.addLog(`${victim.name} draws a card (Refund).`);
+    }
+    return card;
+  }
+
+  private takeFromPlayerNow(victim: PlayerState, cardId: number): Card | null {
     if (cardId === RANDOM_HAND_CARD) return this.takeRandom(victim.hand);
     if (victim.weapon && victim.weapon.id === cardId) {
       const weapon = victim.weapon;
@@ -3061,6 +3175,11 @@ export class GameState {
 
   private takeIntoHand(p: PlayerState, card: Card): void {
     delete card.load;
+    if (C.isRailcar(card.kind)) {
+      if (card.kind === C.RC_GHOST_CAR && p.role === R.WARDEN) this.toss(card); // The Sheriff can't have it.
+      else p.equipment.push(card);
+      return;
+    }
     if (C.isWeapon(card.kind) && p.seat === this.currentSeat) this.turnLog.weapon = true;
     p.hand.push(card);
   }
@@ -3806,18 +3925,22 @@ export class GameState {
     hand.sort((a, b) => Number(b.kind === C.DODGE) - Number(a.kind === C.DODGE) || keepValue(a.kind) - keepValue(b.kind));
     if (!this.inFrontActive(p)) return hand;
     const inPlay = p.equipment.filter((c) =>
-      c.kind === C.CRATE ? Number(c.load ?? 0) >= C.LOAD_COST[C.CRATE] : this.isGreenMissed(c.kind) && (c.turn ?? -1) < this.turnNumber);
-    return [...hand, ...inPlay];
+      c.kind === C.RC_BAGGAGE || (c.kind === C.CRATE ? Number(c.load ?? 0) >= C.LOAD_COST[C.CRATE] : this.isGreenMissed(c.kind) && (c.turn ?? -1) < this.turnNumber));
+    // The Caboose: any other blue card in front of you.
+    const blue = this.works(p, C.RC_CABOOSE) ? this.otherBlue(p, C.RC_CABOOSE).filter((c) => !inPlay.includes(c)) : [];
+    blue.sort((a, b) => keepValue(a.kind) - keepValue(b.kind));
+    return [...hand, ...inPlay, ...blue];
   }
 
   /** `p` uses `card` (one of their dodgeCards) against a shot by `source`. */
   private dodge(p: PlayerState, card: Card, source: number, reason = REASON_SHOT): void {
-    if (card.kind === C.CRATE && !this.findCard(p.hand, card.id)) {
+    if (card.kind === C.CRATE && !this.findCard(p.hand, card.id) && Number(card.load ?? 0) >= C.LOAD_COST[C.CRATE]) {
       this.addLog(`${p.name} hides behind the Crate.`);
       this.loseLoad(p, card, C.LOAD_COST[C.CRATE]);
       return;
     }
-    this.toss((this.takeCard(p.hand, card.id) ?? this.takeCard(p.equipment, card.id))!);
+    const fromHand = this.findCard(p.hand, card.id) !== null;
+    this.toss(this.takeOwn(p, card.id)!);
     if (this.missedDraws(card.kind)) {
       this.draw(p, 1);
       this.addLog(`${p.name} draws a card after the Mancato! (${C.displayName(card.kind)}).`);
@@ -3826,6 +3949,18 @@ export class GameState {
     if (card.kind === C.DUCK && this.upgrade(p, C.DUCK, "take the Duck! back in your hand")) {
       this.takeBack(p, card.id);
       this.addLog(`${p.name} takes the Duck! back.`);
+    }
+    if (card.kind === C.CACTUS && fromHand) {
+      const flipped = this.judge(p, C.CACTUS);
+      if (flipped && this.judgmentGood(C.CACTUS, flipped)) {
+        this.heal(p, 1);
+        this.addLog(`${p.name} regains 1 life point (Cactus).`);
+      }
+    }
+    if (card.kind === C.EVADED && fromHand) {
+      if (reason === REASON_SHOT && this.pending.reason === REASON_SHOT && Number(this.pending.responder) === p.seat) this.pending.evaded = true;
+      // A Gatling! and the like: the card is taken at once, there is nothing its owner could do first.
+      if (reason === REASON_VOLLEY && this.pending.brown && this.takeBack(p, Number(this.pending.brown.id))) this.addLog(`${p.name} takes the ${C.displayName(this.pending.brown.kind)} that was canceled (Evaded!).`);
     }
     if (card.kind === C.BACKFIRE && this.isValidSeat(source) && source !== p.seat) this.quickShot(p.seat, source, "Backfire");
   }
@@ -3923,11 +4058,12 @@ export class GameState {
   private newBrownEffect(seat: number, kind: string, card: Card, target: number, targetCard: number): void {
     const p = this.players[seat];
     const t = this.players[target];
+    if (C.setOf(kind) === C.SET_TRAIN) return this.trainBrownEffect(seat, kind, card, target, targetCard);
     switch (kind) {
       case C.AIM:
         this.addLog(`${p.name} takes Aim and shoots at ${t.name}!`);
         if (this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
-        this.bang(seat, target, { card, damage: 2 });
+        this.bang(seat, this.redirect(seat, target, card), { card, damage: 2 });
         break;
       case C.FANNING: {
         this.addLog(`${p.name} fires at ${t.name} (Fanning)!`);
@@ -3943,7 +4079,7 @@ export class GameState {
       }
       case C.TOMAHAWK:
         this.addLog(`${p.name} throws a Tomahawk at ${t.name}!`);
-        this.bang(seat, target);
+        this.bang(seat, target, { spent: card.id });
         break;
       case C.LAST_CALL:
         this.heal(p, 1);
@@ -3951,7 +4087,7 @@ export class GameState {
         break;
       case C.BANDIDOS:
         this.addLog(`${p.name} calls the Bandidos!`);
-        for (const o of this.othersFrom(seat)) {
+        for (const o of this.exempting(p, [...this.othersFrom(seat), p], "Bandidos")) {
           if (this.isOver()) return;
           if (!o.alive || this.cantBeTouched(o, card) || this.avoids(o, kind, card, seat, false)) continue;
           const n = Math.min(2, o.hand.length);
@@ -3961,14 +4097,14 @@ export class GameState {
             this.addLog(`${o.name} discards ${n} card${n === 1 ? "" : "s"} for the Bandidos.`);
           } else {
             this.addLog(`${o.name} is hit by the Bandidos and loses 1 life point.`);
-            this.damage(o, 1, seat);
+            this.damage(o, 1, o === p ? -1 : seat);
           }
         }
         break;
       case C.POKER: {
         this.addLog(`${p.name} starts a Poker game.`);
         const played: Card[] = [];
-        for (const o of this.othersFrom(seat)) {
+        for (const o of this.exempting(p, this.othersFrom(seat), "Poker")) {
           if (o.hand.length === 0 || this.cantBeTouched(o, card) || this.avoids(o, kind, card, seat, false)) continue;
           const given = this.chooseCard(o, "Poker", "Choose a card to discard. Without an Ace on the table, the dealer takes up to 2 of them.", o.hand, worstIndex(o.hand))!;
           played.push(this.takeCard(o.hand, given.id)!);
@@ -3988,7 +4124,7 @@ export class GameState {
       }
       case C.TORNADO:
         this.addLog(`A Tornado hits the town: everyone discards a card and draws 2.`);
-        for (const o of [p, ...this.othersFrom(seat)]) {
+        for (const o of this.exempting(p, [p, ...this.othersFrom(seat)], "Tornado")) {
           if (this.cantBeTouched(o, card)) continue;
           this.discardOne(o, "Tornado");
           this.draw(o, 2);
@@ -4028,7 +4164,7 @@ export class GameState {
         const at = this.withExtra(p, C.QUICK_SHOT, target, this.inRange(seat).filter((o) => o !== target));
         for (const other of at.slice(1)) this.quickShot(seat, other, "Quick Shot");
         this.addLog(`${p.name} fires a Quick Shot at ${t.name}!`);
-        this.bang(seat, target);
+        this.bang(seat, target, { spent: card.id });
         break;
       }
       case C.FLINTLOCK:
@@ -4041,7 +4177,7 @@ export class GameState {
         break;
       case C.RUST:
         this.addLog(`${p.name} plays Rust: everyone else loses Loads.`);
-        for (const o of this.othersFrom(seat)) {
+        for (const o of this.exempting(p, this.othersFrom(seat), "Rust")) {
           if (this.isOver()) return;
           if (this.cantBeTouched(o, card) || this.avoids(o, kind, card, seat, false)) continue;
           let moved = 0;
@@ -4295,10 +4431,11 @@ export class GameState {
       if (cards.length > 0 && !(last.kind === C.TONIC && (this.aliveCount() <= 2 || p.hp >= p.maxHp))) {
         add("repeat", `Discard a BANG! card: ${C.displayName(last.kind)} again`, {
           cards: ids(cards), aim, targets: aim ? this.getValidTargets(seat, last.kind, this.suit(last.card)) : [],
-          choice: [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW].includes(last.kind), in_play: last.kind === C.SQUAW,
+          choice: [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW, C.SWITCH].includes(last.kind), in_play: last.kind === C.SQUAW || last.kind === C.SWITCH,
         });
       }
     }
+    if (this.trainOn) this.trainModes(p, add);
     if (!this.armed) return modes;
 
     if (this.is(p, Ch.MEXICALI_KID) && !p.used.mexicali && this.pool(p) >= 2) add("mexicali", "Pay 2 Loads: an extra BANG!", { aim: true, targets: range });
@@ -4356,6 +4493,7 @@ export class GameState {
       return card;
     };
 
+    if (["train", "sancho", "zippy"].includes(mode.id) || mode.id.startsWith("rc_")) return this.useTrainMode(p, mode.id, cardId, t, targetCard);
     if (mode.id.startsWith("load_")) {
       const card = this.findKind(p.equipment, mode.id.slice(5))!;
       this.loseLoad(p, card, C.LOAD_COST[card.kind]);
@@ -4535,7 +4673,7 @@ export class GameState {
   /** Dorothy Rage: `p` names a card, and `t` plays it as if it were their turn. */
   private forcePlay(p: PlayerState, t: PlayerState): void {
     const kinds = [...new Set(C.buildDeck(this.sets).map((c) => c.kind))]
-      .filter((k) => !C.GREEN_KINDS.includes(k) && ![C.DODGE, C.SCHIVATA, C.BACKFIRE, C.DUCK, C.ESCAPE, C.SAVED, C.AIM].includes(k))
+      .filter((k) => !C.GREEN_KINDS.includes(k) && ![C.DODGE, C.SCHIVATA, C.BACKFIRE, C.DUCK, C.ESCAPE, C.SAVED, C.AIM, C.CACTUS, C.EVADED].includes(k))
       .sort((a, b) => C.displayName(a).localeCompare(C.displayName(b)));
     const kind = kinds[this.choose(p, "Dorothy Rage", `Which card must ${t.name} play?`, kinds.map((k) => ({ label: C.displayName(k) })), Math.max(kinds.indexOf(C.SHOT), 0))];
     this.addLog(`${p.name} tells ${t.name} to play a ${C.displayName(kind)} (Dorothy Rage).`);
@@ -4551,18 +4689,19 @@ export class GameState {
     const problem = this.cardBlocker(t.seat, card);
     if (problem !== "") this.addLog(`${t.name} can't play it now.`);
     else {
-      const targets = this.getValidTargets(t.seat, kind, this.suit(card));
+      const targets = this.getValidTargets(t.seat, this.playKind(t, card), this.suit(card));
       const target = targets.length > 0 ? this.chooseSeat(p, C.displayName(kind), `Who does ${t.name} play it on?`, targets) : -1;
       let targetCard = RANDOM_HAND_CARD;
-      if ([C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW].includes(kind)) {
+      if ([C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW, C.SWITCH].includes(this.playKind(t, card))) {
         const them = this.players[target];
         const inPlay = [...(them.weapon ? [them.weapon] : []), ...them.takeableEquipment()];
-        const canHand = kind !== C.SQUAW && them.hand.length > 0;
+        const canHand = ![C.SQUAW, C.SWITCH].includes(this.playKind(t, card)) && them.hand.length > 0;
         targetCard = this.chooseCard(p, C.displayName(kind), `Which card of ${them.name}?`, inPlay, 0, canHand ? "A card from their hand" : "")?.id ?? RANDOM_HAND_CARD;
       }
       const spare = t.hand.filter((c) => c.id !== card.id);
       const extra = this.needsSecondCard(kind) ? spare[worstIndex(spare)].id : -1;
-      this.playCardNow(t.seat, card.id, target, targetCard, extra);
+      const refused = this.playCardNow(t.seat, card.id, target, targetCard, extra);
+      if (refused !== "") this.addLog(`${t.name} can't play it now.`);
     }
     this.shotsThisTurn = shots;
     this.turnLog.cuffs = cuffs;
@@ -4602,14 +4741,14 @@ export class GameState {
       case Ev.ROULETTE:
         for (let i = 0; round.length > 0; i++) {
           const p = round[i % round.length];
-          const cards = this.dodgeCards(p).filter((c) => c.kind !== C.CRATE);
+          const cards = this.dodgeCards(p).filter((c) => this.findCard(p.hand, c.id) || this.isGreenMissed(c.kind) || c.kind === C.RC_BAGGAGE);
           const card = cards.length > 0 ? this.chooseCard(p, "Russian Roulette", "Discard a Mancato!, or lose 2 life points and end it.", cards, 0, "Lose 2 health") : null;
           if (!card) {
             this.addLog(`${p.name} has no Mancato! to discard and loses 2 life points (Russian Roulette).`);
             this.damage(p, 2, -1);
             break;
           }
-          this.toss((this.takeCard(p.hand, card.id) ?? this.takeCard(p.equipment, card.id))!);
+          this.toss(this.takeOwn(p, card.id)!);
           this.addLog(`${p.name} discards a ${C.displayName(card.kind)} (Russian Roulette).`);
         }
         break;
@@ -4657,6 +4796,13 @@ export class GameState {
       this.addLog(`${p.name} is back in the game with 1 life point and a new role (Bone Orchard).`);
       return true;
     }
+    if (this.shadows) {
+      p.alive = true;
+      p.ghost = "shadow";
+      this.addLog(`${p.name} is back for one turn as a shadow-gunslinger.`);
+      this.shadowSide(p);
+      return true;
+    }
     return false;
   }
 
@@ -4668,6 +4814,7 @@ export class GameState {
 
   /** A ghost leaves the game again. Nobody has eliminated them: no rewards, and nothing for Vulture Sam. */
   private vanish(p: PlayerState): void {
+    const counted = this.stands(p);
     p.alive = false;
     p.ghost = "";
     for (const card of [...p.equipment]) {
@@ -4678,6 +4825,11 @@ export class GameState {
     this.discardEverything(p);
     p.load = 0;
     this.addLog(`${p.name}'s ghost leaves the game.`);
+    if (!counted || this.isOver()) return;
+    // They were in the game for all purposes: it may be over now.
+    if (this.freeForAll()) this.checkLastStanding();
+    else if (!this.threePlayer) this.checkGameOver();
+    else if (this.standingCount() === 1) this.finishThreePlayer(this.players.find((o) => this.stands(o))!.role);
   }
 
   /** What happens at the start of a turn, before Dynamite and Jail. Returns true if the turn is already over. */
@@ -4751,6 +4903,19 @@ export class GameState {
         p.hand.push(this.takeCard(o.hand, card.id)!);
         this.addLog(`${o.name} gives a card to ${p.name} (Youl Grinner).`);
       }
+    }
+    if (this.works(p, C.MAP)) {
+      const top: Card[] = [];
+      for (let i = 0; i < 2; i++) {
+        const card = this.flip();
+        if (card) top.push(card);
+      }
+      const card = this.chooseCard(p, "Map", "The next 2 cards of the deck. Discard one of them?", top, top.length > 0 && keepValue(top[worstIndex(top)].kind) <= 3 ? worstIndex(top) : top.length, "Keep both");
+      if (card) {
+        this.toss(this.takeCard(top, card.id)!);
+        this.addLog(`${p.name} looks at the Map and discards the ${C.displayName(card.kind)}.`);
+      }
+      this.deck.push(...top.reverse());
     }
     this.turnLog.had = p.hand.map((c) => c.id);
     this.turnLog.mine_draw = this.ev(Ev.MINE) && this.discardPile.length > 0;
@@ -4848,5 +5013,524 @@ export class GameState {
     } else this.featPerform(p.seat, { type: "", feat: kind });
     this.turnLog.offer = "";
     return true;
+  }
+
+  // ===========================================================================
+  // The Great Train Robbery
+  // ===========================================================================
+
+  /** Lays out a new line: Stations face up, the Locomotive at the first one, 3 Railcars behind it. */
+  private newLine(): void {
+    this.railDeck.push(...this.trainCars.splice(0));
+    this.rng.shuffle(this.railDeck);
+    const all = Object.keys(C.STATIONS);
+    this.rng.shuffle(all);
+    this.stations = all.slice(0, this.players.length);
+    this.trainPos = 0;
+    this.refillTrain();
+  }
+
+  private refillTrain(): void {
+    while (this.trainOn && this.trainCars.length < 3 && this.railDeck.length > 0) this.trainCars.push(this.railDeck.pop()!);
+  }
+
+  /** The Station each Railcar of the train stands at, with the train `ahead` Stations further on. */
+  private carsAtStations(ahead = 0): { car: Card; station: string }[] {
+    return this.trainCars.flatMap((car, i) => {
+      const station = this.stations[this.trainPos + ahead - 1 - i];
+      return station ? [{ car, station }] : [];
+    });
+  }
+
+  /** The cards that pay for a Station: from the hand and in front of `p`. */
+  private fares(p: PlayerState, station: string): Card[] {
+    const mine = [...p.hand, ...p.takeableEquipment(), ...(p.weapon ? [p.weapon] : [])];
+    const rank = (c: Card) => c.rank ?? 0;
+    switch (station) {
+      case "boom_town": return mine.filter((c) => c.kind === C.SHOT);
+      case "catico": return mine.filter((c) => c.kind === C.SABOTAGE || c.kind === C.HEIST);
+      case "crowns_hole": return mine.filter((c) => c.kind === C.TONIC);
+      case "deathwood": return mine.filter((c) => this.isBlue(c.kind));
+      case "dodgeville": return mine.filter((c) => c.kind === C.DODGE);
+      case "creepy_creek": return mine.filter((c) => this.suit(c) === "spades");
+      case "frisco": return mine.filter((c) => this.suit(c) === "clubs");
+      case "miners_oath": return mine.filter((c) => this.suit(c) === "diamonds");
+      case "san_tafe": return mine.filter((c) => this.suit(c) === "hearts");
+      case "fort_wroth": return mine.filter((c) => rank(c) >= 10 || rank(c) === 1);
+      case "yooma": return mine.filter((c) => rank(c) >= 2 && rank(c) <= 9);
+      case "virginia_town": return mine;
+    }
+    return [];
+  }
+
+  private canPay(p: PlayerState, station: string): boolean {
+    if (station === "tombrock") return p.hp > 1 && !p.ghost;
+    return this.fares(p, station).length >= (station === "virginia_town" ? 2 : 1);
+  }
+
+  private pay(p: PlayerState, station: string): void {
+    if (station === "tombrock") {
+      this.addLog(`${p.name} loses 1 life point at Tombrock.`);
+      this.damage(p, 1, -1, true);
+      return;
+    }
+    for (let i = 0; i < (station === "virginia_town" ? 2 : 1); i++) {
+      const cards = this.fares(p, station);
+      const card = this.chooseCard(p, C.STATIONS[station].name, `${C.STATIONS[station].cost}. Which one?`, cards, worstIndex(cards))!;
+      this.toss(this.takeOwn(p, card.id)!);
+      this.addLog(`${p.name} pays with a ${C.displayName(card.kind)} at ${C.STATIONS[station].name}.`);
+    }
+  }
+
+  /** Takes one of `p`'s own cards, from the hand or in front of them. */
+  private takeOwn(p: PlayerState, cardId: number): Card | null {
+    return this.takeCard(p.hand, cardId) ?? this.takeFromPlayer(p, cardId, p.seat);
+  }
+
+  /** What `p` can take from the train now: at the Station it stands at, or after advancing it. */
+  private trainOffers(p: PlayerState, free: boolean, advance: boolean): { car: Card; station: string; ahead: number }[] {
+    const offers = this.carsAtStations().map((o) => ({ ...o, ahead: 0 }));
+    if (advance && !this.turnLog.advanced && this.trainPos < this.stations.length) offers.push(...this.carsAtStations(1).map((o) => ({ ...o, ahead: 1 })));
+    return offers.filter((o) => free || this.canPay(p, o.station));
+  }
+
+  /** What the best Railcar on offer is worth to a bot, less what it would pay for it. */
+  private railcarWorth(p: PlayerState, o: { car: Card; station: string }, free: boolean): number {
+    if (free) return keepValue(o.car.kind);
+    if (o.station === "tombrock") return keepValue(o.car.kind) - (p.hp > 2 ? 6 : 10);
+    const cards = this.fares(p, o.station).map((c) => keepValue(c.kind)).sort((a, b) => a - b);
+    return keepValue(o.car.kind) - cards[0] - (o.station === "virginia_town" ? cards[1] : 0);
+  }
+
+  /** Whether a bot would pay for one of the Railcars it can take now. */
+  trainWorthIt(seat: number): boolean {
+    const p = this.players[seat];
+    return !this.turnLog.car && this.trainOffers(p, false, true).some((o) => this.railcarWorth(p, o, false) > 0);
+  }
+
+  /** `p` picks a Railcar and pays for it. Returns whether they took one. */
+  private takeRailcar(p: PlayerState, title: string, free: boolean, advance: boolean, skip = ""): boolean {
+    const offers = this.trainOffers(p, free, advance);
+    if (offers.length === 0) return false;
+    const worth = (o: { car: Card; station: string }) => this.railcarWorth(p, o, free);
+    const best = offers.reduce((b, o, i) => (worth(o) > worth(offers[b]) ? i : b), 0);
+    // The same Railcar can be on offer twice: here, and at the next Station.
+    const options: ChoiceOption[] = offers.map((o) => ({
+      label: `${C.displayName(o.car.kind)}${free ? "" : `. ${C.STATIONS[o.station].name}: ${C.STATIONS[o.station].cost}`}${o.ahead ? " (the train advances first)" : ""}`,
+      card: o.car,
+    }));
+    if (skip) options.push({ label: skip });
+    const offer = offers[this.choose(p, title, "Which Railcar do you take?", options, skip && worth(offers[best]) < 0 ? offers.length : best)];
+    if (!offer) return false;
+    if (offer.ahead) {
+      this.turnLog.advanced = true;
+      this.advanceTrain(1, false);
+      if (this.isOver() || !p.alive) return true;
+    }
+    if (!free) this.pay(p, offer.station);
+    if (this.isOver() || !p.alive) return true;
+    const car = this.takeCard(this.trainCars, offer.car.id);
+    if (car) {
+      this.refillTrain();
+      this.addLog(`${p.name} takes the ${C.displayName(car.kind)} from the train.`);
+      this.placeCar(p, car);
+    }
+    return true;
+  }
+
+  /** A Railcar goes in play: in front of `p`, or of a player they choose. */
+  private placeCar(p: PlayerState, car: Card, mustGive = false): void {
+    let to = p.seat;
+    if (car.kind === C.RC_GHOST_CAR || car.kind === C.RC_LUMBER || mustGive) {
+      const seats = this.players
+        .filter((o) => (car.kind === C.RC_GHOST_CAR ? o.role !== R.WARDEN || this.freeForAll() : o.alive) && !(mustGive && o.seat === p.seat))
+        .map((o) => o.seat);
+      const enemy = pickEnemy(this, p.seat, seats.filter((o) => this.players[o].alive));
+      const liked = car.kind === C.RC_LUMBER ? enemy : seats.includes(p.seat) ? p.seat : seats.find((o) => o !== enemy && this.players[o].alive) ?? -1;
+      const at = Math.max(seats.indexOf(liked), 0);
+      to = seats[this.choose(p, C.displayName(car.kind), "Who do you put it in front of?", seats.map((seat) => ({ label: this.players[seat].name, seat })), at)] ?? -1;
+      if (to === -1) {
+        this.toss(car);
+        return;
+      }
+    }
+    const t = this.players[to];
+    t.equipment.push(car);
+    if (to !== p.seat) this.addLog(`${p.name} puts the ${C.displayName(car.kind)} in front of ${t.name}.`);
+    if (car.kind === C.RC_GHOST_CAR && !t.alive) {
+      t.alive = true;
+      t.ghost = "car";
+      this.addLog(`${t.name} is back in the game as a ghost.`);
+    }
+  }
+
+  /** The train moves on. Returns true once the End of the Line has been reached and dealt with. */
+  private advanceTrain(steps: number, resolve = true, twice = -1): boolean {
+    if (!this.trainOn || this.trainPos >= this.stations.length) return resolve && this.trainOn ? this.endOfLine(twice) : false;
+    this.trainPos = Math.min(this.trainPos + steps, this.stations.length);
+    const end = this.trainPos >= this.stations.length;
+    this.addLog(end ? "The train reaches the End of the Line." : `The train advances: the Locomotive is at ${C.STATIONS[this.stations[this.trainPos]].name}.`);
+    for (const p of this.players) {
+      if (!p.alive || p.seat === this.currentSeat || p.hand.length === 0 || !this.is(p, Ch.SHADE_OCONNOR)) continue;
+      const card = this.chooseCard(p, "Shade O'Connor", "The train advances. Discard a card to draw a card?", p.hand, keepValue(p.hand[worstIndex(p.hand)].kind) <= 4 ? worstIndex(p.hand) : p.hand.length, "No");
+      if (!card) continue;
+      this.toss(this.takeCard(p.hand, card.id)!);
+      this.draw(p, 1);
+      this.addLog(`${p.name} swaps a card for a new one (Shade O'Connor).`);
+    }
+    if (!end) return false;
+    for (const p of this.players) {
+      if (!p.alive || !this.is(p, Ch.MANUELITA)) continue;
+      this.draw(p, 2);
+      this.addLog(`${p.name} draws 2 cards (Manuelita).`);
+    }
+    return resolve ? this.endOfLine(twice) : false;
+  }
+
+  /** The End of the Line: a last chance to take a Railcar, the Locomotive's effect, and a new line.
+   *  `times`: how often the effect happens (-1: once; Full Steam chooses). */
+  private endOfLine(times = -1): boolean {
+    const p = this.players[this.currentSeat];
+    if (p.alive && !this.turnLog.car && this.takeRailcar(p, "End of the Line", false, false, "Take none")) this.turnLog.car = true;
+    for (let i = 0; i < (times === -1 ? 1 : times) && !this.isOver(); i++) {
+      if (this.loco === "ironhorse") {
+        this.addLog("Ironhorse: every player is the target of a BANG!.");
+        for (const o of this.exempting(p, [p, ...this.othersFrom(p.seat)], "Ironhorse")) if (o.alive && !this.isOver()) this.quickShot(-1, o.seat, "Ironhorse");
+      } else this.storeNow(p);
+    }
+    if (this.isOver()) return true;
+    this.loco = this.loco === "ironhorse" ? "leland" : "ironhorse";
+    this.newLine();
+    this.addLog(`A new line is laid out, and the ${C.LOCOMOTIVES[this.loco].name} leaves from ${C.STATIONS[this.stations[0]].name}.`);
+    return true;
+  }
+
+  /** Leland's General Store, settled at once: it can come in the middle of something else. */
+  private storeNow(p: PlayerState): void {
+    this.addLog("Leland: a General Store for everyone.");
+    const players = this.exempting(p, [p, ...this.othersFrom(p.seat)].filter((o) => o.alive), "General Store");
+    const cards: Card[] = [];
+    for (let i = 0; i < players.length; i++) {
+      const card = this.flip();
+      if (card) cards.push(card);
+    }
+    for (const o of players) {
+      const card = this.chooseCard(o, "General Store", "Choose a card to take.", cards, bestIndex(cards));
+      if (!card) break;
+      o.hand.push(this.takeCard(cards, card.id)!);
+      this.addLog(`${o.name} takes the ${C.displayName(card.kind)} from the General Store.`);
+    }
+    this.discardPile.push(...cards);
+  }
+
+  /** Sgt. Blaze, in his turn, may leave one player out of what hits several. */
+  private exempting(by: PlayerState, players: PlayerState[], what: string): PlayerState[] {
+    if (by.seat !== this.currentSeat || !this.is(by, Ch.SGT_BLAZE) || players.length < 2) return players;
+    const options: ChoiceOption[] = [...players.map((o) => ({ label: o.name, seat: o.seat })), { label: "Nobody" }];
+    const sheriff = players.findIndex((o) => o.role === R.WARDEN && o.seat !== by.seat);
+    const self = players.indexOf(by);
+    const kind = what !== "General Store";
+    const liked = !kind ? players.length : self !== -1 ? self : by.role === R.DEPUTY && sheriff !== -1 ? sheriff : players.length;
+    const out = players[this.choose(by, "Sgt. Blaze", `${what}: leave one player out?`, options, liked)];
+    if (!out) return players;
+    this.addLog(`${by.name} leaves ${out.name} out of it (Sgt. Blaze).`);
+    return players.filter((o) => o !== out);
+  }
+
+  /** Evan Babbit turns a BANG! card on someone next to him. Returns who it is aimed at in the end. */
+  private redirect(from: number, target: number, card: Card): number {
+    const t = this.players[target];
+    if (!this.is(t, Ch.EVAN_BABBIT) || this.standingCount() <= 2) return target;
+    const near = this.aliveSeats().filter((o) => o !== target && o !== from && this.distance(target, o) === 1);
+    const cards = t.hand.filter((c) => this.suit(c) === this.suit(card));
+    if (near.length === 0 || cards.length === 0) return target;
+    const enemy = pickEnemy(this, target, near);
+    const used = this.chooseCard(t, "Evan Babbit", `${this.players[from].name} plays a BANG! of ${capitalize(this.suit(card))} on you. Discard a card of that suit to turn it on someone else?`, cards, enemy === -1 ? cards.length : worstIndex(cards), "No");
+    if (!used) return target;
+    this.toss(this.takeCard(t.hand, used.id)!);
+    const next = this.chooseSeat(t, "Evan Babbit", "Who is the new target?", near);
+    this.addLog(`${t.name} turns the BANG! on ${this.players[next].name} (Evan Babbit).`);
+    return next;
+  }
+
+  /** Everything `p` can discard as a BANG!: BANG! cards, and with the Sleeper Car a blue card once a turn. */
+  shotCards(p: PlayerState): Card[] {
+    const hand = p.hand.filter((c) => this.countsAs(p, c.kind, C.SHOT));
+    if (!this.works(p, C.RC_SLEEPER) || p.sleeperTurn === this.turnNumber) return hand;
+    return [...hand, ...this.otherBlue(p, C.RC_SLEEPER)];
+  }
+
+  /** The blue cards in front of `p` other than the one of this kind. */
+  private otherBlue(p: PlayerState, kind: string): Card[] {
+    return [...p.takeableEquipment(), ...(p.weapon ? [p.weapon] : [])].filter((c) => this.isBlue(c.kind) && c.kind !== kind);
+  }
+
+  /** What a Money Bag would copy: the brown card on top of the discard pile. */
+  private moneyBagKind(): string {
+    const top = this.discardPile[this.discardPile.length - 1];
+    if (!top || C.typeOf(top.kind) !== "action" || top.kind === C.MONEY_BAG || top.kind === C.AIM) return C.MONEY_BAG;
+    return top.kind;
+  }
+
+  /** The cards in front of `p` they could swap for this card of `t`. */
+  private swappable(p: PlayerState, t: PlayerState, card: Card): Card[] {
+    const ok = (to: PlayerState, c: Card, instead: Card) =>
+      !(to.role === R.WARDEN && (c.kind === C.JAIL || c.kind === C.RC_GHOST_CAR)) && (C.isWeapon(c.kind) || c.kind === instead.kind || !to.hasEquipment(c.kind));
+    return [...p.takeableEquipment(), ...(p.weapon ? [p.weapon] : [])].filter((c) => ok(t, c, card) && ok(p, card, c));
+  }
+
+  /** Puts a card in front of `p`, as it is. A weapon replaces the one they have. */
+  private setInFront(p: PlayerState, card: Card): void {
+    if (!C.isWeapon(card.kind)) {
+      p.equipment.push(card);
+      return;
+    }
+    if (p.weapon) this.toss(p.weapon);
+    p.weapon = card;
+  }
+
+  /** The train's own buttons, and those of the Railcars in front of `p`. */
+  private trainModes(p: PlayerState, add: (id: string, label: string, more?: Partial<Mode>) => void): void {
+    const seat = p.seat;
+    const others = this.aliveSeats().filter((o) => o !== seat);
+    const withCards = (seats: number[]) => seats.filter((o) => this.players[o].hasAnyCard());
+    if ((!this.turnLog.car || this.is(p, Ch.BENNY_BRAWLER)) && this.trainOffers(p, false, true).length > 0) add("train", "Take a Railcar from the train");
+    if (this.is(p, Ch.SANCHO) && !p.used.sancho && !this.turnLog.car && this.trainOffers(p, true, true).length > 0) add("sancho", "Sancho: take a Railcar for free");
+    if (this.is(p, Ch.ZIPPY_ROY) && !p.used.zippy) add("zippy", "Zippy Roy: advance the train");
+    const range = this.inRange(seat);
+    for (const card of this.inFrontActive(p) ? p.equipment : []) {
+      const name = C.displayName(card.kind);
+      switch (card.kind) {
+        case C.RC_BAGGAGE:
+          add("rc_baggage_bang", `${name}: an extra BANG!`, { aim: true, targets: range });
+          add("rc_baggage_panic", `${name}: a Panico!`, { aim: true, targets: withCards(others.filter((o) => this.distance(seat, o) <= 1)), choice: true });
+          add("rc_baggage_cat", `${name}: a Cat Balou`, { aim: true, targets: withCards(others), choice: true });
+          break;
+        case C.RC_CATTLE:
+          if (this.discardPile.length > 0) add(card.kind, `${name}: take 1 of the top 3 discards`);
+          break;
+        case C.RC_CIRCUS:
+          add(card.kind, `${name}: the others discard a card in play`);
+          break;
+        case C.RC_COAL:
+          add(card.kind, `${name}: draw 1, discard a Railcar`);
+          break;
+        case C.RC_EXPRESS:
+          if (!this.extraActive) add(card.kind, `${name}: discard your hand, play again`);
+          break;
+        case C.RC_LOUNGE:
+          add(card.kind, `${name}: 2 Railcars, 1 for someone else`);
+          break;
+        case C.RC_MAIL:
+          add(card.kind, `${name}: draw 3, give 1`);
+          break;
+        case C.RC_PASSENGER:
+          add(card.kind, `${name}: draw a card from a player`, { aim: true, targets: withCards(others), choice: true });
+          break;
+        case C.RC_SLEEPER: {
+          const blue = this.otherBlue(p, card.kind);
+          if (p.sleeperTurn !== this.turnNumber && blue.length > 0) add(card.kind, `${name}: a blue card as a BANG!`, { cards: blue.map((c) => c.id), aim: true, targets: range });
+          break;
+        }
+      }
+    }
+  }
+
+  private useTrainMode(p: PlayerState, id: string, cardId: number, t: PlayerState, targetCard: number): string {
+    const seat = p.seat;
+    switch (id) {
+      case "train":
+        if (!this.takeRailcar(p, "The train", false, true, "Never mind")) return "";
+        this.turnLog.car = true;
+        this.afterVoluntaryAdvance();
+        return "";
+      case "sancho":
+        if (!this.takeRailcar(p, "Sancho", true, true, "Never mind")) return "";
+        p.used.sancho = true;
+        this.turnLog.car = true;
+        this.afterVoluntaryAdvance();
+        return "";
+      case "zippy":
+        p.used.zippy = true;
+        this.addLog(`${p.name} advances the train (Zippy Roy).`);
+        this.advanceTrain(1);
+        return "";
+      case C.RC_SLEEPER: {
+        p.sleeperTurn = this.turnNumber;
+        const blue = this.takeOwn(p, cardId)!;
+        this.toss(blue);
+        this.noteHostility(seat, t.seat);
+        this.addLog(`${p.name} discards a ${C.displayName(blue.kind)} and shoots at ${t.name}! (Sleeper Car)`);
+        this.bang(seat, t.seat);
+        return "";
+      }
+    }
+    const kind = id.startsWith("rc_baggage") ? C.RC_BAGGAGE : id;
+    const cattle = kind === C.RC_CATTLE ? this.discardPile.slice(-3).reverse() : [];
+    this.toss(this.takeCard(p.equipment, this.findKind(p.equipment, kind)!.id)!);
+    this.addLog(`${p.name} uses the ${C.displayName(kind)}.`);
+    if (t && t.seat !== seat) this.noteHostility(seat, t.seat);
+    switch (id) {
+      case "rc_baggage_bang":
+        this.addLog(`${p.name} shoots at ${t.name}! (Baggage Car)`);
+        this.bang(seat, t.seat);
+        break;
+      case "rc_baggage_cat": {
+        const gone = this.takeFromPlayer(t, targetCard);
+        if (gone) this.toss(gone);
+        this.addLog(`${t.name} loses a card (Baggage Car).`);
+        break;
+      }
+      case "rc_baggage_panic":
+      case C.RC_PASSENGER: {
+        const taken = this.takeFromPlayer(t, targetCard);
+        if (taken) this.takeIntoHand(p, taken);
+        this.addLog(`${p.name} takes a card from ${t.name} (${C.displayName(kind)}).`);
+        break;
+      }
+      case C.RC_CATTLE: {
+        const card = this.chooseCard(p, "Cattle Truck", "Take one of the top cards of the discard pile.", cattle, bestIndex(cattle));
+        if (card) p.hand.push(this.takeCard(this.discardPile, card.id)!);
+        break;
+      }
+      case C.RC_CIRCUS:
+        for (const o of this.exempting(p, this.othersFrom(seat), "Circus Wagon")) {
+          const cards = [...o.takeableEquipment(), ...(o.weapon ? [o.weapon] : [])];
+          if (cards.length === 0 || !o.alive) continue;
+          const card = this.chooseCard(o, "Circus Wagon", "Discard one of your cards in play.", cards, worstIndex(cards))!;
+          this.toss(this.takeOwn(o, card.id)!);
+          this.addLog(`${o.name} discards the ${C.displayName(card.kind)} (Circus Wagon).`);
+        }
+        break;
+      case C.RC_COAL: {
+        this.draw(p, 1);
+        const cars = this.players.flatMap((o) => o.equipment.filter((c) => C.isRailcar(c.kind)).map((card) => ({ owner: o, card })));
+        if (cars.length === 0) break;
+        const enemy = pickEnemy(this, seat, cars.map((c) => c.owner.seat));
+        const at = this.choose(p, "Coal Hopper", "Which Railcar is discarded?", cars.map((c) => ({ label: `${c.owner.name}: ${C.displayName(c.card.kind)}`, card: c.card })), Math.max(cars.findIndex((c) => (enemy === -1 ? c.owner.seat !== seat : c.owner.seat === enemy)), 0));
+        const { owner, card } = cars[at];
+        const gone = this.takeFromPlayer(owner, card.id);
+        if (gone) this.toss(gone);
+        this.addLog(`${p.name} discards the ${C.displayName(card.kind)} of ${owner.name} (Coal Hopper).`);
+        break;
+      }
+      case C.RC_EXPRESS:
+        this.toss(...p.hand.splice(0));
+        this.extraTurnSeat = seat;
+        this.extraWhy = "Express Car";
+        return this.endTurn(seat);
+      case C.RC_LOUNGE: {
+        const cars: Card[] = [];
+        while (cars.length < 2 && this.railDeck.length > 0) cars.push(this.railDeck.pop()!);
+        // A Sheriff can't keep the Ghost Car.
+        const mine = cars.filter((c) => !(c.kind === C.RC_GHOST_CAR && p.role === R.WARDEN));
+        const keep = mine.length > 0 ? this.chooseCard(p, "Lounge Car", "Which Railcar do you keep? The other goes to another player.", mine, bestIndex(mine)) : null;
+        if (keep) p.equipment.push(keep);
+        for (const car of cars) if (car !== keep) this.placeCar(p, car, true);
+        break;
+      }
+      case C.RC_MAIL: {
+        const had = p.hand.map((c) => c.id);
+        this.draw(p, 3);
+        const drawn = p.hand.filter((c) => !had.includes(c.id));
+        const card = drawn.length > 0 ? this.chooseCard(p, "Mail Car", "Which of the 3 cards do you give away?", drawn, worstIndex(drawn)) : null;
+        if (!card) break;
+        const to = this.chooseSeat(p, "Mail Car", "Who gets it?", this.othersFrom(seat).map((o) => o.seat));
+        if (to === -1) break;
+        this.players[to].hand.push(this.takeCard(p.hand, card.id)!);
+        this.addLog(`${p.name} draws 3 cards and gives 1 to ${this.players[to].name} (Mail Car).`);
+        break;
+      }
+    }
+    return "";
+  }
+
+  /** The free advance can take the train to the End of the Line: that is settled once the Railcar is taken. */
+  private afterVoluntaryAdvance(): void {
+    if (!this.isOver() && this.trainPos >= this.stations.length) this.endOfLine();
+  }
+
+  /** The brown cards of The Great Train Robbery. */
+  private trainBrownEffect(seat: number, kind: string, card: Card, target: number, targetCard: number): void {
+    const p = this.players[seat];
+    const t = this.players[target];
+    switch (kind) {
+      case C.KNIFE_REVOLVER: {
+        this.addLog(`${p.name} fires the Knife Revolver at ${t.name}!`);
+        const flipped = this.judge(p, C.KNIFE_REVOLVER);
+        if (flipped && this.judgmentGood(C.KNIFE_REVOLVER, flipped) && this.takeBack(p, card.id)) this.addLog(`${p.name} takes the Knife Revolver back.`);
+        this.bang(seat, target, { spent: card.id });
+        break;
+      }
+      case C.MOST_WANTED:
+        this.addLog(`${p.name} puts up the Most Wanted posters.`);
+        this.draw(p, 1);
+        for (const o of this.exempting(p, [p, ...this.othersFrom(seat)], "Most Wanted")) {
+          if (this.isOver()) return;
+          if (!o.alive || this.cantBeTouched(o, card) || (o !== p && this.avoids(o, kind, card, seat, false))) continue;
+          const flipped = this.judge(o, C.MOST_WANTED);
+          if (!flipped || this.judgmentGood(C.MOST_WANTED, flipped)) continue;
+          this.addLog(`${o.name} loses 1 life point (Most Wanted).`);
+          this.damage(o, 1, o === p ? -1 : seat);
+        }
+        break;
+      case C.NEXT_STOP:
+        this.draw(p, 1);
+        this.addLog(`${p.name} draws a card and calls the Next Stop.`);
+        this.advanceTrain(1);
+        break;
+      case C.FULL_STEAM: {
+        const effect = C.LOCOMOTIVES[this.loco].name;
+        const twice = this.choose(p, "Full Steam", `To the End of the Line! ${C.LOCOMOTIVES[this.loco].text}`, [{ label: `Ignore the ${effect}` }, { label: `Apply the ${effect} twice` }], this.loco === "leland" ? 1 : 0) === 1;
+        this.addLog(`${p.name} goes Full Steam: the ${effect} ${twice ? "counts twice" : "is ignored"}.`);
+        this.advanceTrain(this.stations.length, true, twice ? 2 : 0);
+        break;
+      }
+      case C.WATER_TOWER:
+        this.addLog(`${p.name} stops the train at the Water Tower.`);
+        this.takeRailcar(p, "Water Tower", true, false);
+        break;
+      case C.SWITCH: {
+        const theirs = [...t.equipment, ...(t.weapon ? [t.weapon] : [])].find((c) => c.id === targetCard);
+        const mine = theirs ? this.swappable(p, t, theirs) : [];
+        if (!theirs || mine.length === 0) break;
+        const given = this.chooseCard(p, "Switch", `What do you give for the ${C.displayName(theirs.kind)}?`, mine, worstIndex(mine))!;
+        const got = this.takeFromPlayer(t, theirs.id);
+        if (!got) break;
+        this.setInFront(t, this.takeOwn(p, given.id)!);
+        this.setInFront(p, got);
+        this.addLog(`${p.name} swaps the ${C.displayName(given.kind)} for ${t.name}'s ${C.displayName(got.kind)} (Switch).`);
+        break;
+      }
+      case C.TRAIN_ROBBERY: {
+        this.addLog(`${p.name} starts a Train Robbery against ${t.name}!`);
+        for (const c of [...t.takeableEquipment(), ...(t.weapon ? [t.weapon] : [])]) {
+          if (this.isOver() || !t.alive || !p.alive) return;
+          if (!this.isInPlay(t, c.id)) continue; // Used up against one of the BANG!s.
+          const name = C.displayName(c.kind);
+          const keep = keepValue(c.kind) >= 4 && t.hp > 1 && this.dodgeCards(t).length > 0;
+          if (this.yes(t, "Train Robbery", `Your ${name}: discard it, or be the target of a BANG! to keep it?`, `Discard the ${name}`, "Take a BANG!", !keep)) {
+            this.toss(this.takeOwn(t, c.id)!);
+            this.addLog(`${t.name} gives up the ${name}.`);
+          } else this.quickShot(seat, target, "Train Robbery");
+        }
+        break;
+      }
+    }
+  }
+
+  // ===========================================================================
+  // Shadow-Gunslingers: eliminated players play their turns (Gold Rush rulebook)
+  // ===========================================================================
+
+  /** An eliminated Renegade joins the side with more role cards face up; on a tie, the Outlaws. */
+  private shadowSide(p: PlayerState): void {
+    if (this.threePlayer || (p.role !== R.DRIFTER && !p.shadowRenegade)) return;
+    p.shadowRenegade = true;
+    const up = this.players.filter((o) => o !== p && (o.role === R.WARDEN || o.revealed));
+    const law = up.filter((o) => o.role === R.WARDEN || o.role === R.DEPUTY).length;
+    const outlaws = up.filter((o) => o.role === R.BANDIT).length;
+    p.role = law > outlaws ? R.DEPUTY : R.BANDIT;
+    this.addLog(`${p.name} is a shadow ${R.displayName(p.role)} now.`);
   }
 }

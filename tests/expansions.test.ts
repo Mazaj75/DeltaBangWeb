@@ -15,7 +15,8 @@ import { existsSync } from "node:fs";
 
 const ROLES = [R.WARDEN, R.BANDIT, R.BANDIT, R.DRIFTER];
 const PLAIN = Ch.WILLY_THE_KID;
-const EVERYTHING = [...C.ALL_SETS].filter((s) => s !== C.SET_LEGENDS);
+/** All but the ones that change every turn (the train, the shadow-gunslingers) or the characters. */
+const EVERYTHING = C.ALL_SETS.filter((s) => ![C.SET_LEGENDS, C.SET_TRAIN, C.SET_SHADOW].includes(s));
 
 /** A game with no cards in hand and no events coming, on seat 0's turn. The players' abilities are Willy's unless given. */
 function rig(characters: string[] = [], sets: string[] = EVERYTHING, roles = ROLES): GameState {
@@ -507,7 +508,7 @@ describe("The Valley of Shadows", () => {
     act(b, 1, { type: "choose_flip", card_id: 0 });
     act(b, 1, { type: "choose_flip", card_id: 0 });
     say(b, "Lose 1");
-    expect(hp(b)).toEqual([4, 4, 3, 3]);
+    expect(hp(b)).toEqual([3, 4, 3, 3]); // Whoever plays it chooses too.
     expect(hand(b, 1)).toBe(1);
     for (const ace of [true, false]) {
       const p = rig();
@@ -556,11 +557,13 @@ describe("The Valley of Shadows", () => {
     play(g, give(g, 0, C.SABOTAGE), 1, { target_card: card });
     expect(g.players[1].alive).toBe(false); // Without the Ghost they are out again.
   });
-  test("a ghost doesn't keep the Outlaws in the game", () => {
+  test("a Ghost is in the game for all purposes: the Outlaws go on until the card is gone", () => {
     const s = rig([], EVERYTHING, [R.WARDEN, R.BANDIT, R.DEPUTY, R.DRIFTER]);
     s.damage(s.players[1], 4, -1);
     play(s, give(s, 0, C.GHOST), 1);
     s.damage(s.players[3], 4, -1);
+    expect(s.isOver()).toBe(false);
+    play(s, give(s, 0, C.SABOTAGE), 1, { target_card: s.players[1].equipment[0].id });
     expect(s.winners).toBe(R.TEAM_LAW);
   });
   test("Escape and Mick Defender avoid brown cards, not a BANG!", () => {
@@ -875,18 +878,328 @@ describe("the last pieces of Legends and Gold Rush", () => {
   });
 });
 
+describe("The Great Train Robbery", () => {
+  const TRAIN = [C.SET_BASE, C.SET_TRAIN];
+  /** The train at the third Station, with these Railcars: the first at the second Station, the next at the first. */
+  const line = (characters: string[] = [], stations = ["boom_town", "virginia_town", "tombrock", "yooma"], cars = [C.RC_MAIL, C.RC_OBSERVATION, C.RC_DINING], sets = TRAIN) => {
+    const s = rig(characters, sets);
+    s.railDeck.push(...s.trainCars.splice(0));
+    s.trainCars = cars.map((k) => s.railDeck.splice(s.railDeck.findIndex((c) => c.kind === k), 1)[0]);
+    Object.assign(s, { stations: [...stations], trainPos: 2, loco: "leland" });
+    return s;
+  };
+  const car = (s: GameState, seat: number, kind: string) => {
+    const from = s.railDeck.some((c) => c.kind === kind) ? s.railDeck : s.trainCars;
+    const c = from.splice(from.findIndex((x) => x.kind === kind), 1)[0];
+    s.players[seat].equipment.push(c);
+    return c;
+  };
+  const has = (s: GameState, seat: number, kind: string) => s.players[seat].hasEquipment(kind);
+
+  test("taking a Railcar: pay the Station, once a turn, and the train fills up again", () => {
+    const s = line();
+    s.humanSeats = [0];
+    [C.SHOT, C.SALOON, C.DODGE].forEach((k) => give(s, 0, k));
+    use(s, "train");
+    say(s, "Observation Car"); // At Boom Town: a BANG! card.
+    expect(has(s, 0, C.RC_OBSERVATION)).toBe(true);
+    expect(s.players[0].hand.map((c) => c.kind).sort()).toEqual([C.DODGE, C.SALOON].sort());
+    expect([s.trainCars.length, s.trainPos]).toEqual([3, 2]);
+    expect(s.getModes(0).some((m) => m.id === "train")).toBe(false);
+    expect([s.distance(0, 2), s.distance(2, 0)]).toEqual([1, 3]);
+  });
+  test("advancing first moves the train on, and the price with it", () => {
+    const s = line();
+    s.humanSeats = [0];
+    use(s, "train"); // Nothing in hand: only Tombrock, one Station on, can be paid.
+    say(s, "Never mind");
+    expect([s.trainPos, s.players[0].hp]).toEqual([2, 4]);
+    use(s, "train");
+    say(s, "Mail Car");
+    expect(s.trainPos).toBe(3);
+    expect([s.players[0].hp, hand(s, 0)]).toEqual([3, 0]);
+    expect(has(s, 0, C.RC_MAIL)).toBe(true);
+  });
+  test("the train moves at the start of the Sheriff's turn; at the End of the Line the Locomotive strikes", () => {
+    const quiet = ["catico", "crowns_hole", "boom_town", "dodgeville"]; // Nobody can pay for a Railcar here.
+    const s = line([], quiet);
+    s.trainPos = 3;
+    s.loco = "ironhorse";
+    s.currentSeat = 3;
+    s.players.forEach((p) => (p.hand = []));
+    end(s);
+    expect(hp(s)).toEqual([3, 3, 3, 3]);
+    expect([s.loco, s.trainPos, s.trainCars.length]).toEqual(["leland", 0, 3]);
+    const l = line([Ch.MANUELITA], quiet);
+    l.trainPos = 3;
+    l.deck.push(pull(l, C.STAGECOACH), pull(l, C.STAGECOACH));
+    l.currentSeat = 3;
+    end(l);
+    expect(l.players.map((p) => p.hand.length)).toEqual([5, 1, 1, 1]); // 2 for Manuelita, 1 each from the store, 2 drawn.
+  });
+  test("a Railcar never goes into a hand, and a discarded one goes back under its deck", () => {
+    const s = line();
+    const c = car(s, 1, C.RC_CABOOSE);
+    play(s, give(s, 0, C.HEIST), 1, { target_card: c.id });
+    expect([has(s, 0, C.RC_CABOOSE), hand(s, 0)]).toEqual([true, 0]);
+    const size = s.railDeck.length;
+    s.currentSeat = 0;
+    play(s, give(s, 0, C.STAGECOACH));
+    const d = car(s, 1, C.RC_LUMBER);
+    play(s, give(s, 0, C.SABOTAGE), 1, { target_card: d.id });
+    expect(s.railDeck.length).toBe(size);
+    expect(s.railDeck[0].id).toBe(d.id);
+  });
+  test("Railcars that stay: Caboose, Lumber, Prisoner, Private, Sleeper, Dining", () => {
+    const c = line();
+    car(c, 1, C.RC_CABOOSE);
+    const barrel = equip(c, 1, C.MUSTANG);
+    equip(c, 0, C.SCOPE);
+    play(c, give(c, 0, C.SHOT), 1);
+    act(c, 1, { type: "respond", card_id: barrel.id });
+    expect([c.players[1].hp, has(c, 1, C.MUSTANG)]).toEqual([4, false]);
+    const l = line();
+    car(l, 0, C.RC_LUMBER);
+    expect([l.distance(0, 1), l.distance(1, 0)]).toEqual([2, 1]);
+    const p = line();
+    car(p, 1, C.RC_PRISONER);
+    expect(p.getValidTargets(0, C.STANDOFF)).toEqual([2, 3]);
+    play(p, give(p, 0, C.STAMPEDE));
+    expect(p.pending.responder).toBe(2);
+    const v = line();
+    car(v, 1, C.RC_PRIVATE);
+    expect(v.getValidTargets(0, C.SHOT)).toEqual([3]);
+    give(v, 1, C.SALOON);
+    expect(v.getValidTargets(0, C.SHOT)).toEqual([1, 3]);
+    const z = line([Ch.KIT_CARLSON]);
+    car(z, 0, C.RC_SLEEPER);
+    use(z, C.RC_SLEEPER, { card_id: equip(z, 0, C.BARREL).id, target: 1 });
+    take(z);
+    expect([z.players[1].hp, z.canShootAgain(0)]).toEqual([3, true]);
+    const d = line();
+    car(d, 1, C.RC_DINING);
+    d.players[1].hp = 2;
+    top(d, "hearts");
+    end(d);
+    expect(d.players[1].hp).toBe(3);
+  });
+  test("Railcars you discard", () => {
+    const s = line();
+    s.humanSeats = [0];
+    [C.RC_MAIL, C.RC_BAGGAGE, C.RC_CATTLE, C.RC_LOUNGE, C.RC_COAL, C.RC_CIRCUS, C.RC_PASSENGER].forEach((k) => car(s, 0, k));
+    use(s, C.RC_MAIL);
+    act(s, 0, { type: "choose_flip", card_id: 0 });
+    say(s, "P2");
+    expect([hand(s, 0), hand(s, 2)]).toEqual([2, 1]);
+    use(s, "rc_baggage_bang", { target: 1 });
+    take(s);
+    expect(s.players[1].hp).toBe(3);
+    s.discardPile.push(pull(s, C.VOLLEY));
+    use(s, C.RC_CATTLE);
+    expect(s.players[0].hand.some((c) => c.kind === C.VOLLEY)).toBe(true);
+    use(s, C.RC_LOUNGE);
+    act(s, 0, { type: "choose_flip", card_id: 0 });
+    while (s.flipWaiting) act(s, 0, { type: "choose_flip", card_id: 0 });
+    use(s, C.RC_COAL);
+    while (s.flipWaiting) act(s, 0, { type: "choose_flip", card_id: 0 });
+    equip(s, 3, C.BARREL);
+    const before = s.players[3].equipment.length;
+    if (s.getModes(0).some((m) => m.id === C.RC_CIRCUS)) {
+      use(s, C.RC_CIRCUS);
+      expect(s.players[3].equipment.length).toBe(before - 1);
+    }
+    expect(s.players.every((p) => p.hand.every((c) => !C.isRailcar(c.kind)))).toBe(true);
+    const e = line();
+    car(e, 0, C.RC_EXPRESS);
+    give(e, 0, C.SALOON);
+    use(e, C.RC_EXPRESS);
+    expect([e.currentSeat, hand(e, 0), e.turnNumber]).toEqual([0, 2, 6]);
+    car(e, 0, C.RC_EXPRESS);
+    expect(e.getModes(0).some((m) => m.id === C.RC_EXPRESS)).toBe(false); // Not twice in a row.
+  });
+  test("the Ghost Car keeps you in the game, until it goes", () => {
+    const s = line();
+    const g = car(s, 1, C.RC_GHOST_CAR);
+    s.damage(s.players[1], 4, 0);
+    expect([s.players[1].alive, s.players[1].ghost, hand(s, 0)]).toEqual([true, "car", 0]); // No bounty.
+    play(s, give(s, 0, C.SABOTAGE), 1, { target_card: g.id });
+    expect(s.players[1].alive).toBe(false);
+  });
+  test("Cactus, Evaded!, Knife Revolver, Most Wanted, Next Stop", () => {
+    const c = line();
+    c.players[1].hp = 2;
+    play(c, give(c, 0, C.SHOT), 1);
+    top(c, "hearts");
+    act(c, 1, { type: "respond", card_id: give(c, 1, C.CACTUS) });
+    expect(c.players[1].hp).toBe(3);
+    const e = line();
+    const shot = give(e, 0, C.SHOT);
+    play(e, shot, 1);
+    act(e, 1, { type: "respond", card_id: give(e, 1, C.EVADED) });
+    expect(e.players[1].hand.map((x) => x.id)).toEqual([shot]);
+    for (const rank of [13, 5]) {
+      const k = line([Ch.KIT_CARLSON]);
+      top(k, "diamonds", rank);
+      play(k, give(k, 0, C.KNIFE_REVOLVER), 1);
+      take(k);
+      expect([k.players[1].hp, hand(k, 0), k.canShootAgain(0)]).toEqual([3, rank === 13 ? 1 : 0, false]);
+    }
+    const m = line();
+    top(m, "spades");
+    top(m, "hearts");
+    top(m, "hearts");
+    top(m, "spades");
+    top(m, "clubs"); // Drawn; then P0 flips Spades, P1 and P2 Hearts, P3 Spades.
+    play(m, give(m, 0, C.MOST_WANTED));
+    expect([hp(m), hand(m, 0)]).toEqual([[3, 4, 4, 3], 1]);
+    const n = line();
+    play(n, give(n, 0, C.NEXT_STOP));
+    expect([n.trainPos, hand(n, 0)]).toEqual([3, 1]);
+  });
+  test("Switch, Train Robbery, Water Tower, Full Steam, Money Bag", () => {
+    const w = line();
+    const mine = equip(w, 0, C.DYNAMITE);
+    const theirs = equip(w, 1, C.BARREL);
+    play(w, give(w, 0, C.SWITCH), 1, { target_card: theirs.id });
+    expect([w.players[0].equipment[0].id, w.players[1].equipment[0].id]).toEqual([theirs.id, mine.id]);
+    const r = line();
+    r.humanSeats = [1];
+    equip(r, 1, C.BARREL);
+    equip(r, 1, C.REPEATER);
+    top(r, "clubs");
+    play(r, give(r, 0, C.TRAIN_ROBBERY), 1);
+    say(r, "Discard the Barrel");
+    say(r, "Take a BANG!");
+    expect([r.players[1].hp, has(r, 1, C.BARREL), r.players[1].weapon?.kind]).toEqual([3, false, C.REPEATER]);
+    const t = line();
+    play(t, give(t, 0, C.WATER_TOWER));
+    expect(t.players[0].equipment.length).toBe(1);
+    expect(t.turnLog.car).toBeUndefined();
+    const f = line();
+    f.humanSeats = [0];
+    f.loco = "ironhorse";
+    play(f, give(f, 0, C.FULL_STEAM));
+    say(f, "twice");
+    while (f.flipWaiting) say(f, f.flipWaiting.ask!.options.some((o) => o.label === "Take none") ? "Take none" : "Take the hit");
+    expect(hp(f)).toEqual([2, 2, 2, 2]);
+    const b = line();
+    const bag = give(b, 0, C.MONEY_BAG);
+    expect(b.applyAction(0, { type: "play", card_id: bag })).toContain("not a brown card");
+    play(b, give(b, 0, C.STAGECOACH));
+    play(b, bag);
+    expect(hand(b, 0)).toBe(4);
+  });
+  test("Map, Refund, Strongbox, Dragoon", () => {
+    const s = line();
+    s.humanSeats = [1];
+    equip(s, 1, C.MAP);
+    const seen = s.deck[s.deck.length - 1].id;
+    end(s);
+    act(s, 1, { type: "choose_flip", card_id: 0 });
+    expect(s.discardPile[s.discardPile.length - 1].id).toBe(seen);
+    const r = line();
+    equip(r, 1, C.REFUND);
+    const saloon = give(r, 1, C.SALOON);
+    play(r, give(r, 0, C.HEIST), 1);
+    expect([hand(r, 1), r.players[1].hand.some((c) => c.id === saloon)]).toEqual([1, false]);
+    const b = line();
+    equip(b, 0, C.STRONGBOX);
+    end(b);
+    expect(hand(b, 0)).toBe(1);
+    const d = line([Ch.KIT_CARLSON]);
+    equip(d, 0, C.DRAGOON);
+    play(d, give(d, 0, C.SHOT), 1);
+    take(d);
+    expect(d.canShootAgain(0)).toBe(true);
+    play(d, give(d, 0, C.SHOT), 1);
+    take(d);
+    expect(d.canShootAgain(0)).toBe(false);
+  });
+  test("the characters", () => {
+    const b = line([Ch.BENNY_BRAWLER]);
+    [C.SHOT, C.SALOON, C.VOLLEY].forEach((k) => give(b, 0, k));
+    b.humanSeats = [0];
+    for (const kind of ["Observation Car", "Mail Car"]) {
+      use(b, "train");
+      say(b, kind);
+      while (b.flipWaiting) act(b, 0, { type: "choose_flip", card_id: 0 });
+    }
+    expect(b.players[0].equipment.length).toBe(2);
+    const e = line([PLAIN, Ch.EVAN_BABBIT]);
+    e.humanSeats = [1];
+    give(e, 1, C.SHOT, "clubs");
+    play(e, give(e, 0, C.SHOT, "clubs"), 1);
+    act(e, 1, { type: "choose_flip", card_id: 0 });
+    expect(e.pending).toMatchObject({ attacker: 0, responder: 2 });
+    const j = line([Ch.JIMMY_TEXAS]);
+    end(j);
+    expect(hand(j, 0)).toBe(1);
+    const o = line([Ch.SANCHO]);
+    use(o, "sancho");
+    expect(o.players[0].equipment.length).toBe(1);
+    expect(o.getModes(0).some((m) => m.id === "sancho" || m.id === "train")).toBe(false);
+    const g = line([Ch.SGT_BLAZE]);
+    g.humanSeats = [0];
+    play(g, give(g, 0, C.VOLLEY));
+    say(g, "P2");
+    take(g);
+    take(g);
+    expect(hp(g)).toEqual([4, 3, 4, 3]);
+    const h = line([PLAIN, Ch.SHADE_OCONNOR]);
+    const old = give(h, 1, C.DYNAMITE);
+    play(h, give(h, 0, C.NEXT_STOP));
+    expect([hand(h, 1), h.players[1].hand[0].id === old]).toEqual([1, false]);
+    const z = line([Ch.ZIPPY_ROY]);
+    use(z, "zippy");
+    expect(z.trainPos).toBe(3);
+  });
+});
+
+describe("Shadow-Gunslingers", () => {
+  const SHADOW = [C.SET_BASE, C.SET_SHADOW];
+  test("an eliminated player plays each turn with 2 cards and no life points, and can still win", () => {
+    const s = rig([], SHADOW);
+    s.damage(s.players[1], 4, -1);
+    end(s);
+    expect([s.currentSeat, hand(s, 1), s.players[1].hp]).toEqual([1, 2, 0]);
+    expect(s.distance(0, 2)).toBe(2); // In the game during their turn.
+    end(s);
+    expect([s.currentSeat, s.players[1].alive, s.distance(0, 2)]).toEqual([2, false, 1]);
+  });
+  test("a shadow doesn't keep the Outlaws in the game", () => {
+    const s = rig([], SHADOW);
+    s.damage(s.players[1], 4, -1);
+    end(s);
+    s.damage(s.players[2], 4, -1);
+    s.damage(s.players[3], 4, -1);
+    expect(s.winners).toBe(R.TEAM_LAW);
+  });
+  test("a shadow Renegade joins the side with more roles face up, the Outlaws on a tie", () => {
+    const s = rig([], SHADOW, [R.WARDEN, R.DRIFTER, R.BANDIT, R.BANDIT, R.DEPUTY]);
+    s.damage(s.players[1], 4, -1);
+    end(s);
+    expect(s.players[1].role).toBe(R.DEPUTY); // Only the Sheriff is face up.
+    s.damage(s.players[2], 4, -1);
+    end(s);
+    end(s);
+    for (let i = 0; i < 6 && s.currentSeat !== 1; i++) end(s);
+    expect(s.players[1].role).toBe(R.BANDIT); // One each: a tie.
+  });
+});
+
 test("every new card, character and event has its art, and a text where the card has room for one", () => {
   const art = "public/game";
   if (!existsSync(art)) return;
-  const symbols = [C.TOMAHAWK, C.LAST_CALL, C.ACE_SLEEVE, C.BEER_KEG, C.CRATE, C.NIP, C.CARAVAN]; // Drawn, not written.
-  for (const set of [C.SET_VALLEY, C.SET_ARMED]) {
+  const symbols = [C.TOMAHAWK, C.LAST_CALL, C.ACE_SLEEVE, C.BEER_KEG, C.CRATE, C.NIP, C.CARAVAN, C.CACTUS]; // Drawn, not written.
+  for (const set of [C.SET_VALLEY, C.SET_ARMED, C.SET_TRAIN]) {
     for (const kind of Object.keys(C.CARDS).filter((k) => C.setOf(k) === set)) {
       expect(existsSync(`${art}/cards/${kind}.webp`), kind).toBe(true);
       expect(kind in CARD_TEXTS || symbols.includes(kind), kind).toBe(true);
     }
   }
   for (const id of Object.values(Ch.SET_CHARACTERS).flat()) expect(existsSync(`${art}/characters/${id}.webp`), id).toBe(true);
-  for (const id of [C.SET_WILD_WEST, C.SET_VALLEY, C.SET_ARMED].flatMap((s) => Ch.SET_CHARACTERS[s])) expect(id in CHARACTER_TEXTS, id).toBe(true);
+  for (const id of [C.SET_WILD_WEST, C.SET_VALLEY, C.SET_ARMED, C.SET_TRAIN].flatMap((s) => Ch.SET_CHARACTERS[s])) expect(id in CHARACTER_TEXTS, id).toBe(true);
+  for (const id of [...Object.keys(C.STATIONS), ...Object.keys(C.LOCOMOTIVES)]) expect(existsSync(`${art}/train/${id}.webp`), id).toBe(true);
   for (const id of Object.keys(Ev.EVENTS)) expect(existsSync(`${art}/events/${id}.webp`) && id in EVENT_TEXTS, id).toBe(true);
 });
 

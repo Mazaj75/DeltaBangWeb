@@ -28,6 +28,7 @@ copyDir(join(game, "audio"), join(out, "audio"));
 const expansions = JSON.parse(readFileSync(join(here, "expansion-art.json"), "utf8"));
 mkdirSync(join(out, "events"), { recursive: true });
 for (const [folder, files] of Object.entries(expansions)) {
+  mkdirSync(join(out, folder), { recursive: true });
   for (const [name, source] of Object.entries(files)) cpSync(join(game, "art/bang-cards", `${source}.webp`), join(out, folder, `${name}.webp`));
 }
 for (const [set, name] of [["high_noon", "highnoon"], ["fistful", "fistfulofcards"], ["wild_west", "wildwestshow"]]) {

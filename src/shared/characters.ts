@@ -71,6 +71,15 @@ export const JULIE_CUTTER = "julie_cutter";
 export const MEXICALI_KID = "mexicali_kid";
 export const MS_ABIGAIL = "ms_abigail";
 export const RED_RINGO = "red_ringo";
+// The Great Train Robbery
+export const BENNY_BRAWLER = "benny_brawler";
+export const EVAN_BABBIT = "evan_babbit";
+export const JIMMY_TEXAS = "jimmy_texas";
+export const MANUELITA = "manuelita";
+export const SANCHO = "sancho";
+export const SGT_BLAZE = "sgt_blaze";
+export const SHADE_OCONNOR = "shade_oconnor";
+export const ZIPPY_ROY = "zippy_roy";
 // Legends
 export const LEGEND_BART_CASSIDY = "legend_bart_cassidy";
 export const LEGEND_BLACK_JACK = "legend_black_jack";
@@ -112,6 +121,7 @@ export const SET_CHARACTERS: Record<string, string[]> = {
   wild_west: [BIG_SPENCER, FLINT_WESTWOOD, GARY_LOOTER, GREYGORY_DECK, JOHN_PAIN, LEE_VAN_KLIFF, TEREN_KILL, YOUL_GRINNER],
   valley: [BLACK_FLOWER, COLORADO_BILL, DER_SPOT, EVELYN_SHEBANG, HENRY_BLOCK, LEMONADE_JIM, MICK_DEFENDER, TUCO_FRANZISKANER],
   armed: [AL_PREACHER, BASS_GREEVES, BLOODY_MARY, FRANKIE_CANTON, JULIE_CUTTER, MEXICALI_KID, MS_ABIGAIL, RED_RINGO],
+  train: [BENNY_BRAWLER, EVAN_BABBIT, JIMMY_TEXAS, MANUELITA, SANCHO, SGT_BLAZE, SHADE_OCONNOR, ZIPPY_ROY],
 };
 
 /** How many characters each player is offered at the start. */

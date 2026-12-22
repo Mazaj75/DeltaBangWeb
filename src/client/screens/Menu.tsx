@@ -224,6 +224,8 @@ export function SetPicker({ sets, onChange, disabled }: { sets: string[]; onChan
     { id: C.SET_WILD_WEST, label: "Wild West Show", note: "8 characters, events with every Diligenza and Wells Fargo" },
     { id: C.SET_VALLEY, label: "The Valley of Shadows", note: "16 more cards, 8 characters" },
     { id: C.SET_ARMED, label: "Armed & Dangerous", note: "28 more cards with Loads, 8 characters" },
+    { id: C.SET_TRAIN, label: "The Great Train Robbery", note: "a train to rob, 16 more cards, 8 characters" },
+    { id: C.SET_SHADOW, label: "Shadow-Gunslingers", note: "a variant: eliminated players still play their turns" },
   ];
   return (
     <fieldset className="sets" disabled={disabled}>

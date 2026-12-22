@@ -17,8 +17,9 @@ import { CardBack, CardFace, CharacterCard, EventCard, RoleCard } from "../compo
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { Seat, type Callout } from "../components/Seat";
+import { Train } from "../components/Train";
 import * as Sound from "../sound";
-import { CARD_NAMES, cardName, characterName, cleanText, isBotName, logKind, playerName, ROLE_COLORS, shortText, typeBadge } from "../ui";
+import { CARD_NAMES, cardName, characterName, cleanText, isBotName, logKind, playerName, ROLE_COLORS, shortText, trainArt, typeBadge } from "../ui";
 
 type Mood = "you" | "danger" | "neutral" | "win" | "lose";
 interface Status {
@@ -40,6 +41,8 @@ type Pop =
   | { kind: "card"; card: Card; seat: number }
   | { kind: "character"; seat: number }
   | { kind: "event"; id: string }
+  | { kind: "station"; id: string }
+  | { kind: "loco" }
   | { kind: "identity"; which: "role" | "character" }
   | { kind: "pick" }
   | { kind: "results" }
@@ -51,7 +54,7 @@ const FEED_SIZE = 3;
 const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME, C.AIM].includes(kind);
 /** Whether `card` can go along with a card that needs a second one: Aim takes a BANG! card. */
 const fitsWith = (kind: string, card: Card) => kind !== C.AIM || card.kind === C.SHOT;
-const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW].includes(kind);
+const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW, C.SWITCH].includes(kind);
 
 export function Table({ view, send, onLeave, error, tableCode, online }: {
   view: View;
@@ -242,12 +245,14 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   // Input
   // ===========================================================================
 
+  /** What a card does now: a Money Bag copies the brown card on top of the discard pile. */
+  const playedAs = (card: Card) => (card.kind === C.MONEY_BAG && view.discard_top ? view.discard_top.kind : card.kind);
   /** The mode still needs one of my cards. */
   const modeWantsCard = mode !== null && mode.cards.length > 1 && modeCard === -1;
   const aiming = mode !== null || selected !== null;
   /** Only cards in front of a player will do, not one from their hand. */
-  const onlyInPlay = mode ? !!mode.in_play : selected?.kind === C.SQUAW;
-  const aimsAtCards = mode ? mode.choice : selected !== null && needsCardChoice(selected.kind);
+  const onlyInPlay = mode ? !!mode.in_play : selected !== null && [C.SQUAW, C.SWITCH].includes(playedAs(selected));
+  const aimsAtCards = mode ? mode.choice : selected !== null && needsCardChoice(playedAs(selected));
   const startMode = (m: Mode) => {
     cancelSelection();
     if (!m.aim && m.cards.length <= 1) return doSend(m.cards.length === 1 ? { ...m.action, card_id: m.cards[0] } : m.action);
@@ -415,7 +420,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       const cn = cardName(selected.kind);
       if (selectedExtra === -1 && needsExtra(selected.kind)) return make("Pick a second card", `It goes with the ${cn}: tap a card to discard.`, "you");
       if (selectedTarget === -1 && onlyInPlay) return make(cn, "Tap a card in front of a player.", "you");
-      if (selectedTarget === -1 && needsCardChoice(selected.kind)) return make(cn, "Tap a card in front of a player, or the player for a random card from their hand.", "you");
+      if (selectedTarget === -1 && needsCardChoice(playedAs(selected))) return make(cn, "Tap a card in front of a player, or the player for a random card from their hand.", "you");
       if (selectedTarget === -1) return make("Pick a target", `${cn}: tap a glowing seat, or tap the card again to put it back.`, "you");
       return make("Pick a card", `Which of ${name(selectedTarget)}'s cards? Tap ${cn} again to put it back.`, "you");
     }
@@ -483,7 +488,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_TOLL ? "Tap a card to discard it." : view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
     else if (docMode) text = docPicks.length < 2 ? "Tap two cards to discard." : "Pick who to shoot.";
     else if (mode) text = modeWantsCard ? "Tap one of your glowing cards." : selectedTarget !== -1 ? "Choose which card." : mode.choice ? "Tap a glowing card or player." : "Tap a glowing seat.";
-    else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? (needsCardChoice(selected.kind) ? "Tap a glowing card or player." : "Tap a glowing seat.") : "Choose which card to take.";
+    else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? (needsCardChoice(playedAs(selected)) ? "Tap a glowing card or player." : "Tap a glowing seat.") : "Choose which card to take.";
     return <><b className="hl">Your move.</b> <span className="muted">{text}</span></>;
   })();
 
@@ -580,8 +585,9 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
             btn(`Their ${cardName(card.kind)}`, () => doSend({ type: "brawl_take", card_id: card.id }), "", `bt${card.id}`);
           }
         } else if (view.pending.reason !== REASON_EMPORIO && view.pending.reason !== REASON_TOLL) {
-          for (const card of me.equipment) {
-            if (card.id in view.options) btn(`Discard the ${cardName(card.kind)}: Mancato!`, () => doSend({ type: "respond", card_id: card.id }), "", `g${card.id}`);
+          const answers = view.pending.needs === C.SHOT ? "BANG!" : "Mancato!";
+          for (const card of [...me.equipment, ...(me.weapon ? [me.weapon] : [])]) {
+            if (card.id in view.options) btn(`${card.kind === C.CRATE && (card.load ?? 0) >= C.LOAD_COST[C.CRATE] ? `${cardName(card.kind)} (${C.LOAD_COST[C.CRATE]} Loads)` : `Discard the ${cardName(card.kind)}`}: ${answers}`, () => doSend({ type: "respond", card_id: card.id }), "", `g${card.id}`);
           }
           const giveUp = view.pending.reason === REASON_STANDOFF ? "Back down (lose 1 health)" : view.pending.reason === REASON_STAMPEDE ? "Get trampled (lose 1 health)" : "Take the hit (lose 1 health)";
           btn(giveUp, () => doSend({ type: "respond", card_id: -1 }), "danger");
@@ -682,7 +688,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   const middleTop = players.length % 2 === 0 ? 124 : 6;
   const middleRoom = area.h - middleTop - 106;
   const middleNeeds =
-    92 + 76 + (view.pending.reason === REASON_EMPORIO || view.phase === Phase.FLIP ? 112 : 0) + (view.gold_rush ? 62 : 0) + (view.legends_on ? 30 : 0) + 3 * 8;
+    92 + 76 + (view.pending.reason === REASON_EMPORIO || view.phase === Phase.FLIP ? 112 : 0) + (view.gold_rush ? 62 : 0) + (view.legends_on ? 30 : 0) + (view.train ? 74 : 0) + 3 * 8;
   const showFeed = !compact && middleRoom - middleNeeds >= 88;
   const handCount = view.hand.length;
   const showIdentity = !compact || (size.h >= 600 && size.w >= 640);
@@ -706,6 +712,9 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           <EventCard key={e.id} id={e.id} width={compact ? 46 : 58} onClick={() => setPop({ kind: "event", id: e.id })} />
         ))}
       </div>
+      {view.train ? (
+        <Train train={view.train} onStation={(id) => setPop({ kind: "station", id })} onCar={(card) => setPop({ kind: "card", card, seat: -5 })} onLoco={() => setPop({ kind: "loco" })} />
+      ) : null}
       <div className={`banner mood-${status.mood}`} key={status.head + status.body}>
         <div className="banner-head">{status.head}</div>
         {status.body ? <div className="banner-body">{status.body}</div> : null}
@@ -895,6 +904,28 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           </div>
         </Overlay>
       ) : null}
+      {pop?.kind === "station" ? (
+        <Overlay title={C.STATIONS[pop.id].name} onClose={() => setPop(null)} width={560}>
+          <div className="popup-row">
+            <img className="train-art" src={trainArt(pop.id)} alt="" />
+            <div>
+              <p className="large">{C.STATIONS[pop.id].cost} to take the Railcar standing here.</p>
+              <p className="muted">Once in your turn, with cards from your hand or in front of you.</p>
+            </div>
+          </div>
+        </Overlay>
+      ) : null}
+      {pop?.kind === "loco" && view.train ? (
+        <Overlay title={C.LOCOMOTIVES[view.train.loco].name} onClose={() => setPop(null)} width={560}>
+          <div className="popup-row">
+            <img className="train-art" src={trainArt(view.train.loco)} alt="" />
+            <div>
+              <p className="large">{C.LOCOMOTIVES[view.train.loco].text}</p>
+              <p className="muted">The train moves on at the start of each of the Sheriff's turns. Then the Locomotive is turned over and a new line is laid out.</p>
+            </div>
+          </div>
+        </Overlay>
+      ) : null}
       {pop?.kind === "event" ? <EventPopup id={pop.id} view={view} onClose={() => setPop(null)} /> : null}
       {pop?.kind === "character" ? <CharacterPopup seat={pop.seat} view={view} onClose={() => setPop(null)} /> : null}
       {pop?.kind === "identity" ? (
@@ -961,6 +992,7 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
   const owner =
     seat === -1 ? "On top of the discard pile." :
     seat === -4 ? "In your hand." :
+    seat === -5 ? `On the train${trainStop(view, card)}` :
     seat === -3 ? "Flipped for a “draw!”." :
     seat === -2 ? `For sale in the market: ${C.cost(card.kind)} gold nuggets.` :
     seat === view.my_seat ? "You have it in play." : `${playerName(view.players[seat]?.name ?? "")} has it in play.`;
@@ -979,6 +1011,13 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
       </div>
     </Overlay>
   );
+}
+
+/** Where a Railcar of the train stands, and what it costs there. */
+function trainStop(view: View, card: Card): string {
+  const at = view.train ? view.train.pos - 1 - view.train.cars.findIndex((c) => c.id === card.id) : -1;
+  const station = C.STATIONS[view.train?.stations[at] ?? ""];
+  return station ? `, at ${station.name}. ${station.cost} to take it.` : ", not at a Station yet.";
 }
 
 /** Pop-up for an event: the card big and what it does. */
@@ -1058,6 +1097,10 @@ function LogList({ lines, players, myName }: { lines: string[]; players: string[
 /** One log line with its tag, player names in bold (you in gold) and card names marked. */
 /** What a "draw!" needs, for the player who picks the card (a Barrel: a Heart). */
 const DRAW_GOALS: Record<string, string> = {
+  [C.CACTUS]: "Hearts or Diamonds regain 1 life point",
+  [C.MOST_WANTED]: "Spades cost 1 life point",
+  [C.KNIFE_REVOLVER]: "J, Q, K or A gives the card back",
+  [C.RC_DINING]: "a Heart regains 1 life point",
   [C.JAIL]: "a Heart escapes from Jail",
   [C.DYNAMITE]: "Spades 2 to 9 explode",
   [C.RATTLESNAKE]: "Spades cost 1 life point",
@@ -1072,6 +1115,10 @@ const DRAW_GOALS: Record<string, string> = {
 };
 
 const DRAW_RESULTS: Record<string, [string, string]> = {
+  [C.CACTUS]: ["Regains 1 life point", "No life point"],
+  [C.MOST_WANTED]: ["Nothing happens", "Loses 1 life point"],
+  [C.KNIFE_REVOLVER]: ["Back in hand!", "Stays discarded"],
+  [C.RC_DINING]: ["Regains 1 life point", "No life point"],
   [C.RATTLESNAKE]: ["No bite", "Bitten!"],
   [C.BOMB]: ["Passes the Bomb", "Tick tock…"],
   [DRAW_VENDETTA]: ["Another turn!", "No extra turn"],

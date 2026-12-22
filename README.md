@@ -4,7 +4,7 @@ DELTA BANG in the browser: a Wild West card shootout with hidden roles, after BA
 Play against bots right in the page, or with friends online at a table with a four-letter code.
 
 It is a TypeScript rewrite of the Godot game in [mathew1521/delta-bang](https://github.com/mathew1521/delta-bang):
-the same rules (base game, Dodge City, Gold Rush and Legends, plus High Noon, A Fistful of Cards, Wild West Show, The Valley of Shadows and Armed & Dangerous, which only the web version has), the same bots and the same art.
+the same rules (base game, Dodge City, Gold Rush and Legends, plus High Noon, A Fistful of Cards, Wild West Show, The Valley of Shadows, Armed & Dangerous and The Great Train Robbery, which only the web version has), the same bots and the same art.
 
 ## Run it
 

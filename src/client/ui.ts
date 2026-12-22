@@ -15,6 +15,7 @@ export const characterArt = (id: string) => `${ART}/characters/${baseCharacter(i
 export const hasPortrait = (id: string) => [Ch.BASE_IDS, Ch.DODGE_CITY_PLAYABLE, Ch.GOLD_RUSH_IDS].some((set) => set.includes(baseCharacter(id)));
 export const faceArt = (id: string) => (hasPortrait(id) ? `${ART}/portraits/${baseCharacter(id)}_face.webp` : characterArt(id));
 export const eventArt = (id: string) => `${ART}/events/${id}.webp`;
+export const trainArt = (id: string) => `${ART}/train/${id}.webp`;
 export const eventBack = (set: string) => `${ART}/events/back_${set}.webp`;
 export const roleArt = (role: string) => `${ART}/roles/${role}.webp`;
 export const cardBack = `${ART}/card_back.webp`;
@@ -108,6 +109,7 @@ export function effectText(kind: string): string {
 }
 
 export function typeBadge(kind: string): { text: string; color: string } {
+  if (C.isRailcar(kind)) return { text: "RAILCAR", color: "#9c3324" };
   if (C.DANGEROUS_KINDS.includes(kind)) return { text: `${C.isWeapon(kind) ? `WEAPON · RANGE ${C.weaponRange(kind)}` : "STAYS IN PLAY"} · 3 LOADS`, color: "#c8720f" };
   if (C.isWeapon(kind)) return { text: `WEAPON · RANGE ${C.weaponRange(kind)}`, color: "#8a6a45" };
   if (C.isEquipment(kind)) return { text: "STAYS IN PLAY", color: "#3f7f86" };
@@ -118,6 +120,7 @@ export function typeBadge(kind: string): { text: string; color: string } {
  *  a line without one keeps a general word (and a hit is always HIT). */
 export function logKind(line: string): [string, string] {
   if (line.startsWith("Event: ")) return ["EVENT", "#8a3a86"];
+  if (/^(The train |A new line )/.test(line)) return ["TRAIN", "#9c3324"];
   const [word, color] = logGroup(line);
   if (["HIT", "OUT", "END", "PICK"].includes(word)) return [word, color];
   return [usedCard(line)?.toUpperCase() ?? word, color];

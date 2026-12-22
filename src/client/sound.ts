@@ -45,6 +45,7 @@ export function playForLine(line: string): void {
   else if (line.includes("is out!")) play("death");
   else if (line.includes("Dynamite explodes")) play("dynamite");
   else if (line.includes("General Store")) play("generalstore");
+  else if (/^(The train |A new line )/.test(line)) play("train");
   else if (line.includes("shoots at")) play("bang");
   else if (line.startsWith("Game over")) play("victory");
 }

@@ -14,7 +14,8 @@ import * as R from "./roles";
 
 /** Order in which a bot tries to play its cards during its turn. */
 const PLAY_ORDER = [
-  C.LONG_RIFLE, C.RIFLE, C.CARBINE, C.REPEATER, C.BIG_FIFTY, C.THUNDERER, C.BUNTLINE, C.SHOTGUN, C.LEMAT, C.DOUBLE_BARREL,
+  C.LONG_RIFLE, C.RIFLE, C.CARBINE, C.REPEATER, C.BIG_FIFTY, C.THUNDERER, C.BUNTLINE, C.SHOTGUN, C.DRAGOON, C.LEMAT, C.DOUBLE_BARREL,
+  C.STRONGBOX, C.MAP, C.REFUND, C.NEXT_STOP, C.WATER_TOWER,
   C.CRATE, C.BEER_KEG, C.ACE_SLEEVE, C.BANDOLIER, C.WHIP, C.LOCK_PICK, C.TUMBLEWEED, C.BELL_TOWER, C.RELOADING, C.RUST,
   C.MUSTANG, C.SCOPE, C.BARREL, C.EMPORIO, C.JAIL,
   C.HIDEOUT, C.BINOCULAR, C.SOMBRERO, C.TEN_GALLON_HAT, C.IRON_PLATE, C.BIBLE,
@@ -23,9 +24,9 @@ const PLAY_ORDER = [
   C.TONIC, C.SALOON, C.LAST_CALL, C.NIP,
   C.GHOST, C.BOUNTY, C.RATTLESNAKE, C.BOMB,
   C.HEIST, C.SABOTAGE, C.SQUAW,
-  C.POKER, C.TORNADO, C.BANDIDOS,
+  C.POKER, C.TORNADO, C.BANDIDOS, C.TRAIN_ROBBERY, C.MOST_WANTED, C.FULL_STEAM,
   C.VOLLEY, C.STAMPEDE, C.STANDOFF,
-  C.PUNCH, C.TOMAHAWK, C.FLINTLOCK, C.QUICK_SHOT, C.ARROW, C.AIM, C.FANNING, C.SHOT,
+  C.PUNCH, C.TOMAHAWK, C.FLINTLOCK, C.QUICK_SHOT, C.ARROW, C.KNIFE_REVOLVER, C.AIM, C.FANNING, C.SHOT,
 ];
 
 /** Returns a legal action for `seat`, which must be the seat that acts next. */
@@ -126,6 +127,8 @@ function choosePlay(state: GameState, seat: number): Action {
   for (const mode of state.getModes(seat)) {
     if (mode.id !== "legend_bang" && !mode.id.startsWith("green")) continue;
     if (!mode.aim) return mode.action;
+    const ghost = mode.choice ? ghostToRemove(state, seat, mode.targets) : null;
+    if (ghost) return { ...mode.action, ...ghost };
     const target = pickEnemy(state, seat, mode.targets);
     if (target !== -1) return { ...mode.action, target, target_card: mode.choice ? pickCardToTake(state, target) : RANDOM_HAND_CARD };
   }
@@ -152,6 +155,8 @@ function choosePlay(state: GameState, seat: number): Action {
         return { type: "play", card_id: card.id, target: friend };
       }
       if (targets.length === 0) return { type: "play", card_id: card.id };
+      const ghost = [C.HEIST, C.SABOTAGE, C.SQUAW].includes(kind) ? ghostToRemove(state, seat, targets) : null;
+      if (ghost) return { type: "play", card_id: card.id, ...ghost };
       const target = pickEnemy(state, seat, targets);
       if (target === -1) continue;
       const pair = kind === C.AIM ? { extra_card_id: me.hand.find((c) => c.kind === C.SHOT)!.id } : {};
@@ -182,7 +187,8 @@ function sameSide(a: PlayerState, b: PlayerState): boolean {
 }
 
 /** The expansions' abilities and orange cards a bot uses, when they help. */
-const EXTRAS = ["load_beer_keg", "load_ace_sleeve", "frankie", "ringo", "bass", "flint", "load_lock_pick", "load_whip", "load_bandolier", "flower", "mexicali", "der_spot", "repeat", "any_bang"];
+const EXTRAS = ["load_beer_keg", "load_ace_sleeve", "frankie", "ringo", "bass", "flint", "load_lock_pick", "load_whip", "load_bandolier", "flower", "mexicali", "der_spot", "repeat", "any_bang",
+  "sancho", "train", C.RC_MAIL, C.RC_LOUNGE, C.RC_COAL, C.RC_CATTLE, C.RC_PASSENGER, "rc_baggage_bang", C.RC_CIRCUS, C.RC_EXPRESS];
 
 function chooseExtra(state: GameState, seat: number): Action | null {
   const me = state.players[seat];
@@ -197,8 +203,13 @@ function chooseExtra(state: GameState, seat: number): Action | null {
     // A real BANG! card comes first; giving up a good card for one isn't worth it.
     if (id === "any_bang" && (me.hand.some((c) => c.kind === C.SHOT) || !worst || keepValue(worst.kind) > 5)) continue;
     if (id === "load_bandolier" && (state.canShootAgain(seat) || !me.hand.some((c) => c.kind === C.SHOT))) continue;
+    if (id === "train" && !state.trainWorthIt(seat)) continue;
+    if (id === C.RC_EXPRESS && me.hand.length > 1) continue; // After playing what there is to play.
+    if (id === C.RC_CIRCUS && me.role === R.DEPUTY) continue;
     const card = worst ? { card_id: worst.id } : {};
     if (!mode.aim) return { ...mode.action, ...card };
+    const ghost = mode.choice ? ghostToRemove(state, seat, mode.targets) : null;
+    if (ghost) return { ...mode.action, ...card, ...ghost };
     const immune = (t: number) => id === "any_bang" && worst !== null && state.suit(worst) === "diamonds" && state.diamondShield(state.players[t]);
     const target = pickEnemy(state, seat, mode.targets.filter((t) => !immune(t)));
     if (target !== -1) return { ...mode.action, ...card, target, target_card: mode.choice ? pickCardToTake(state, target, mode.in_play) : RANDOM_HAND_CARD };
@@ -230,6 +241,20 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
   if ([C.SALOON, C.TONIC, C.LAST_CALL, C.NIP].includes(kind)) return me.hp < me.maxHp;
   if (kind === C.RUST) return state.players.some((p) => p.seat !== seat && p.alive && state.pool(p) > 0);
   return true;
+}
+
+/** A ghost who keeps the other side in the game goes only when their Ghost card (or Ghost Car) does. */
+function ghostToRemove(state: GameState, seat: number, targets: number[]): { target: number; target_card: number } | null {
+  const me = state.players[seat];
+  if (me.role === R.BANDIT && !state.freeForAll()) return null; // The Outlaws only need the Sheriff.
+  for (const t of targets) {
+    const them = state.players[t];
+    if (them.ghost !== "card" && them.ghost !== "car") continue;
+    if (!state.freeForAll() && me.role !== R.DRIFTER && sameSide(me, them)) continue;
+    const card = them.equipment.find((c) => c.kind === C.GHOST || c.kind === C.RC_GHOST_CAR);
+    if (card) return { target: t, target_card: card.id };
+  }
+  return null;
 }
 
 /** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */
