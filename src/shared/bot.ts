@@ -178,7 +178,7 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
  * whom so far (state.hostility). So, like real players:
  * - the Sheriff and Deputies don't shoot blindly in the first round; they go after players who
  *   have attacked the Sheriff (or them), and only later pick someone when nobody has shown
- *   their hand;
+ *   their hand (a lone Deputy knows everyone but the Sheriff is an enemy, so he shoots freely);
  * - Outlaws go for the Sheriff, then for whoever defends him;
  * - the Renegade lies low in the first round, then thins out everyone but the Sheriff;
  * - everyone holds a grudge against whoever attacked them;
@@ -204,7 +204,11 @@ function pickEnemy(state: GameState, seat: number, targets: number[]): number {
     if (lawful) {
       if (known === R.WARDEN) continue; // never shoot the Sheriff
       score += (me.role === R.WARDEN ? 3 : 1.5) * againstLaw(t) - forLaw(t);
-      if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
+      // The only Deputy in the game knows everyone but the Sheriff is against him.
+      const onlyDeputy = me.role === R.DEPUTY &&
+        state.players.filter((p) => p.role === R.DEPUTY).length === 1;
+      if (onlyDeputy) score += 1;
+      else if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
     } else if (me.role === R.BANDIT) {
       if (known === R.WARDEN) score += 6 + (them.maxHp - them.hp);
       else score += 2 * forLaw(t) - 2 * againstLaw(t);

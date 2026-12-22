@@ -1445,7 +1445,7 @@ describe("bots play fair", () => {
         if (s.players.some((p, i) => !p.alive && !seen.has(i))) break;
       }
     }
-    expect(early / games).toBeLessThan(0.02);
+    expect(early / games).toBeLessThan(0.04); // a lone Deputy shoots from round one
   });
 
   test("attacks are remembered, and the Sheriff's bots go after his attacker", () => {
@@ -1464,4 +1464,22 @@ describe("bots play fair", () => {
     const action = chooseAction(s, sheriff);
     if (action.type === "play") expect(action.target).toBe(attacker);
   });
+});
+
+test("the only Deputy shoots anyone but the Sheriff, even in the first round", () => {
+  for (let seed = 1; seed < 200; seed++) {
+    const s = new GameState();
+    s.setup(["A", "B", "C", "D", "E"], seed, false);
+    const dep = s.players.findIndex((p) => p.role === R.DEPUTY);
+    s.currentSeat = dep;
+    s.phase = Phase.PLAY;
+    s.players[dep].hand = [{ id: 9001, kind: C.SHOT, suit: "spades", rank: 5 } as any];
+    const targets = s.getOptions(dep)[9001] ?? [];
+    if (targets.filter((t) => t !== s.wardenSeat()).length === 0) continue;
+    const action = chooseAction(s, dep);
+    expect(action.type).toBe("play");
+    if (action.type === "play") expect(action.target).not.toBe(s.wardenSeat());
+    return;
+  }
+  throw new Error("no deal with a target in range");
 });
