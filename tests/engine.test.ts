@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import * as C from "../src/shared/cards";
 import * as Ch from "../src/shared/characters";
 import * as R from "../src/shared/roles";
+import { CHARACTER_TEXTS } from "../src/client/card_text";
 import { logKind } from "../src/client/ui";
 import * as F from "../src/shared/feats";
 import { GameState, Phase, BANDIT_BOUNTY, MIN_PLAYERS, MAX_PLAYERS, type Action } from "../src/shared/game";
@@ -1633,4 +1634,10 @@ test("log tags name the card that was used", () => {
     "Pike draws from the deck.": "DRAW",
   };
   for (const [line, tag] of Object.entries(tags)) expect(logKind(line)[0], line).toBe(tag);
+});
+
+test("every character's card text matches its description", () => {
+  const plain = (s: string) => s.replace(/[“”]/g, '"').replace(/’/g, "'");
+  for (const [id, printed] of Object.entries(CHARACTER_TEXTS)) expect(plain(printed.text), id).toBe(Ch.cardText(id));
+  expect(Object.keys(CHARACTER_TEXTS).length + 10).toBe(Ch.ids().length + Ch.legendIds().length);
 });

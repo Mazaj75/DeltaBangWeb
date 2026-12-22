@@ -1,9 +1,10 @@
 // Card faces: playing cards (with the printed rank and suit), role and character cards.
 
-import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import { useRef, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { Card } from "../../shared/cards";
 import * as R from "../../shared/roles";
 import * as Ch from "../../shared/characters";
+import { CARD_TEXTS, CHARACTER_TEXTS, type PrintedText } from "../card_text";
 import { cardArt, cardBack, cardName, characterArt, characterBack, rankArt, roleArt, roleBack, ROLE_COLORS, suitArt } from "../ui";
 
 interface CardFaceProps {
@@ -13,24 +14,83 @@ interface CardFaceProps {
   selected?: boolean;
   dim?: boolean;
   onClick?: (e: MouseEvent) => void;
+  /** Press and hold (a finger or the mouse button). */
+  onHold?: () => void;
   title?: string;
   className?: string;
   style?: CSSProperties;
 }
 
+/** Below this width the text could not be read anyway. */
+const MIN_TEXT_WIDTH = 50;
+/** card_text.ts holds sizes for a card this wide; the text is laid out so and scaled, so lines
+ *  break the same at every size. */
+const TEXT_CARD_WIDTH = 250;
+
+/** The text in the empty space of a card, as printed on the real ones. */
+function Printed({ text, width }: { text: PrintedText | undefined; width: number }) {
+  if (!text || width < MIN_TEXT_WIDTH) return null;
+  const [left, top, w, h] = text.box;
+  return (
+    <div className="printed" style={{ transform: `scale(${width / TEXT_CARD_WIDTH})` }} aria-hidden="true">
+      <div style={{ left: `${left}%`, top: `${top}%`, width: `${w}%`, height: `${h}%`, fontSize: text.size }}>
+        <span>{text.text}</span>
+      </div>
+    </div>
+  );
+}
+
+const HOLD_MS = 450;
+
+/** Handlers for press-and-hold; a hold does not also count as a click. */
+function useHold(onHold: (() => void) | undefined, onClick: ((e: MouseEvent) => void) | undefined) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const start = useRef({ x: 0, y: 0 });
+  const held = useRef(false);
+  if (!onHold) return { onClick };
+  const cancel = () => clearTimeout(timer.current);
+  return {
+    onPointerDown: (e: PointerEvent) => {
+      held.current = false;
+      if (e.button !== 0) return;
+      start.current = { x: e.clientX, y: e.clientY };
+      cancel();
+      timer.current = setTimeout(() => {
+        held.current = true;
+        onHold();
+      }, HOLD_MS);
+    },
+    onPointerMove: (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) cancel();
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onContextMenu: (e: MouseEvent) => {
+      if (held.current || (e.nativeEvent as unknown as { pointerType?: string }).pointerType === "touch") e.preventDefault();
+    },
+    onClick: (e: MouseEvent) => {
+      if (held.current) held.current = false;
+      else onClick?.(e);
+    },
+  };
+}
+
 /** A playing card: the BANG! art, with the rank and suit in the top corner. */
-export function CardFace({ card, width = 92, playable, selected, dim, onClick, title, className = "", style }: CardFaceProps) {
+export function CardFace({ card, width = 92, playable, selected, dim, onClick, onHold, title, className = "", style }: CardFaceProps) {
   const classes = ["card", playable ? "playable" : "", selected ? "selected" : "", dim ? "dim" : "", onClick ? "clickable" : "", className].join(" ");
+  const press = useHold(onHold, onClick);
   return (
     <div
       className={classes}
       style={{ width, ...style }}
-      onClick={onClick}
+      {...press}
       title={title ?? cardName(card.kind)}
       role={onClick ? "button" : undefined}
       aria-label={cardName(card.kind)}
     >
       <img src={cardArt(card.kind)} alt={cardName(card.kind)} draggable={false} />
+      <Printed text={CARD_TEXTS[card.kind]} width={width} />
       {card.rank && card.suit ? (
         <div className="card-index">
           <img src={rankArt(card.rank)} alt="" draggable={false} />
@@ -74,6 +134,7 @@ export function CharacterCard({ character, width = 92, onClick, children }: { ch
   return (
     <div className={`card identity ${onClick ? "clickable" : ""}`} style={{ width }} onClick={onClick} title={character ? Ch.displayName(character) : "Character"}>
       <img src={art} alt={character ? Ch.displayName(character) : "Character card back"} draggable={false} />
+      <Printed text={CHARACTER_TEXTS[character]} width={width} />
       {children}
     </div>
   );

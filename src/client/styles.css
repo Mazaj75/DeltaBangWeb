@@ -1787,3 +1787,32 @@ input:focus {
   width: auto;
   padding: 2px 7px;
 }
+
+/* The text printed on the cards (see Printed in Cards.tsx). */
+.printed {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 250px;
+  height: 389px;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.printed > div {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #111;
+  font-family: "Crimson Text", Georgia, serif;
+  font-style: italic;
+  line-height: 1.08;
+}
+
+.card.in-hand {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+}

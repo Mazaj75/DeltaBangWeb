@@ -247,7 +247,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       }
       return;
     }
-    if (!(card.id in view.options)) return;
+    if (!(card.id in view.options)) {
+      // Not playable now: show what it does instead of ignoring the tap.
+      setPop({ kind: "card", card, seat: -4 });
+      return;
+    }
     if (view.phase === Phase.PLAY) {
       if (selected && selected.id === card.id) {
         cancelSelection();
@@ -769,6 +773,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
                   selected={isSelected}
                   dim={!playable && !isSelected}
                   onClick={() => onCardPressed(card)}
+                  onHold={() => setPop({ kind: "card", card, seat: -4 })}
                   className="in-hand"
                   style={{ marginLeft: i === 0 ? 0 : overlap }}
                   title={`${cardName(card.kind)}: ${shortText(card.kind)}`}
@@ -873,6 +878,7 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
   }
   const owner =
     seat === -1 ? "On top of the discard pile." :
+    seat === -4 ? "In your hand." :
     seat === -3 ? "Flipped for a “draw!”." :
     seat === -2 ? `For sale in the market: ${C.cost(card.kind)} gold nuggets.` :
     seat === view.my_seat ? "You have it in play." : `${playerName(view.players[seat]?.name ?? "")} has it in play.`;

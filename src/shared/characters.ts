@@ -135,15 +135,15 @@ const CARD_TEXT: Record<string, string> = {
   bill_noface: "He draws 1 card, plus 1 card for each wound he has.",
   chuck_wengam: "During his turn, he may choose to lose 1 life point to draw 2 cards.",
   doc_holyday: "During his turn, he may discard once 2 cards from the hand to shoot a BANG!",
-  elena_fuente: "She may use any card in hand as Mancato!.",
+  elena_fuente: "She may use any card as Mancato!.",
   greg_digger: "Each time another player is eliminated, he regains 2 life points.",
   herb_hunter: "Each time another player is eliminated, he draws 2 extra cards.",
   jose_delgado: "Twice in his turn, he may discard a blue card from the hand to draw 2 cards.",
   molly_stark: "Each time she uses a card from her hand out of turn, she draws a card.",
   pat_brennan: "He may draw only one card in play in front of any one player.",
   pixie_pete: "He draws 3 cards instead of 2.",
-  sean_mallory: "He may hold up to 10 cards in his hand.",
-  tequila_joe: "Each time he plays a Birra, he regains 2 life points.",
+  sean_mallory: "He may hold in his hand up to 10 cards.",
+  tequila_joe: "Each time he plays a Birra, he regains 2 life points instead of 1.",
   vera_custer: "For one whole round, she gains the same ability of another character in play of her choice.",
 };
 
