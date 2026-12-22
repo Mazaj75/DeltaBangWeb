@@ -657,7 +657,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
 
   // Seats in turn order, starting with you.
   const place = view.order.indexOf(mySeat);
-  const order = players.map((_, i) => players[view.order[(place + i) % players.length]]);
+  const order = players.map((_, i) => players[view.order[(place + i) % players.length]]).filter((p) => !p.gone);
   const seatEls = order.map((p, i) => {
     const angle = Math.PI / 2 + (2 * Math.PI * i) / order.length;
     // Around the oval, kept inside the table area (a plate is about 236 x 96).
@@ -690,7 +690,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   const handWidth = compact ? (size.h < 600 ? 60 : 74) : size.h >= 880 ? 96 : size.h >= 760 ? 84 : 74;
   // The feed of the latest moves shows only when the middle has room left for it
   // (the log on the right has every move anyway).
-  const middleTop = players.length % 2 === 0 ? 124 : 6;
+  const middleTop = order.length % 2 === 0 ? 124 : 6;
   const middleRoom = area.h - middleTop - 106;
   const middleNeeds =
     92 + 76 + (view.pending.reason === REASON_EMPORIO || view.phase === Phase.FLIP ? 112 : 0) + (view.gold_rush ? 62 : 0) + (view.legends_on ? 30 : 0) + (view.train ? 74 : 0) + 3 * 8;
@@ -972,7 +972,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
               <div className="result-row" key={p.seat}>
                 <b>{name(p.seat)}{p.seat === mySeat ? " (you)" : ""}</b>
                 <span className="muted">{characterName(p.character)}</span>
-                <span className="muted">{p.alive ? "standing" : "out"}</span>
+                <span className="muted">{p.gone ? "left the game" : p.alive ? "standing" : "out"}</span>
                 <span className="badge" style={{ background: ROLE_COLORS[p.role] }}>{R.displayName(p.role).toUpperCase()}</span>
               </div>
             ))}

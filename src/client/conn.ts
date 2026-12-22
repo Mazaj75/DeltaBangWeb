@@ -22,6 +22,7 @@ export class OfflineConn implements Conn {
     const delay = Number(new URLSearchParams(location.search).get("botdelay"));
     this.room = new Room("LOCAL", (_id, msg) => queueMicrotask(() => !this.left && this.onMessage(msg)), undefined, delay > 0 ? delay : undefined);
     this.room.testCharacter = testCharacter;
+    this.room.touchyBots = true;
   }
 
   send(msg: ClientMessage): void {
@@ -42,6 +43,9 @@ export class OfflineConn implements Conn {
       }
       case "action":
         this.room.act(this.me, msg.action);
+        break;
+      case "chat":
+        this.room.say(this.me, msg.text);
         break;
       case "leave":
         this.close();

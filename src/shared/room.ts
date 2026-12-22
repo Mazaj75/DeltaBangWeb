@@ -80,6 +80,13 @@ export interface ChatLine {
   name: string;
   text: string;
 }
+/** Bots that mind being talked to: what they answer, and from which message on one of them walks out. */
+export const BOT_REPLY = "Stfu";
+export const BOT_GOODBYE = "Fuck this game";
+export const BOT_PATIENCE = 5;
+const REPLY_AFTER = 700;
+const REPLY_EVERY = 350;
+
 /** Only to keep a table small enough to save; what people write is up to them. */
 export const MAX_CHAT_LENGTH = 500;
 const CHAT_KEPT = 100;
@@ -139,6 +146,11 @@ export class Room {
   /** seat -> member id; "" means the seat is played by a bot. */
   seatOwners: string[] = [];
   chat: ChatLine[] = [];
+  /** Games against bots: the bots answer in the chat, and give up in the end. */
+  touchyBots = false;
+  private saidToBots = 0;
+  /** Bots that have said goodbye and leave as soon as the game allows it. */
+  private leaving: number[] = [];
   /** A seat being auto-played because its human went quiet. */
   autopilotSeat = -1;
   /** Seats whose human left mid-game, by lower-case name, so they can rejoin. */
@@ -280,10 +292,46 @@ export class Room {
     const member = this.members.find((m) => m.id === memberId);
     const said = Array.from(String(text ?? "").trim()).slice(0, MAX_CHAT_LENGTH).join("");
     if (!member || !said) return;
-    const line = { n: (this.chat.at(-1)?.n ?? 0) + 1, name: member.name, text: said };
+    this.addChat(member.name, said);
+    if (this.touchyBots) this.annoyBots();
+  }
+
+  private addChat(name: string, text: string): void {
+    const line = { n: (this.chat.at(-1)?.n ?? 0) + 1, name, text };
     this.chat = [...this.chat, line].slice(-CHAT_KEPT);
     for (const m of this.members) if (m.connected) this.deliver(m.id, { t: "chat", lines: [line] });
     this.onChange();
+  }
+
+  /** Every bot answers, one after another; from the fifth message on, one of them leaves the game. */
+  private annoyBots(): void {
+    const state = this.state;
+    if (!state || state.isOver()) return;
+    this.saidToBots += 1;
+    const fedUp = this.saidToBots >= BOT_PATIENCE;
+    const playing = () => !this.closed && this.state === state && !state.isOver();
+    const say = (seat: number, text: string) => this.addChat(state.players[seat].name.replace(/ \(bot\)$/, ""), text);
+    const bots = shuffled(state.players.filter((p) => this.seatOwners[p.seat] === "" && !p.gone).map((p) => p.seat));
+    bots.forEach((seat, i) => {
+      this.timers.set(() => {
+        if (playing() && !state.players[seat].gone && !this.leaving.includes(seat)) say(seat, BOT_REPLY);
+      }, REPLY_AFTER + i * REPLY_EVERY);
+    });
+    if (!fedUp) return;
+    this.timers.set(() => {
+      if (!playing()) return;
+      const able = state.players.filter((p) => this.seatOwners[p.seat] === "" && p.alive && !this.leaving.includes(p.seat));
+      if (able.length === 0) return;
+      const seat = able[Math.floor(Math.random() * able.length)].seat;
+      say(seat, BOT_GOODBYE);
+      this.leaving.push(seat);
+      this.publish();
+    }, REPLY_AFTER + bots.length * REPLY_EVERY + REPLY_AFTER);
+  }
+
+  private letBotsLeave(): void {
+    const state = this.state!;
+    while (this.leaving.length > 0 && state.canQuit()) state.applyAction(this.leaving.shift()!, { type: "quit" });
   }
 
   private sendChat(memberId: string): void {
@@ -455,6 +503,7 @@ export class Room {
   publish(): void {
     const state = this.state;
     if (!state) return;
+    this.letBotsLeave();
     this.seatOwners.forEach((owner, seat) => {
       if (owner) this.deliver(owner, { t: "view", view: state.getView(seat) });
     });

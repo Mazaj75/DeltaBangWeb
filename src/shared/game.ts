@@ -110,6 +110,8 @@ export class PlayerState {
   revealed = false;
   /** Lady Rose of Texas: loses their next turn. */
   skipTurn = false;
+  /** Left the table for good: out, and nothing brings them back. */
+  gone = false;
   /** Greygory Deck's two characters. */
   deckChars: string[] = [];
   /** Abilities and cards that work once a turn, already used. */
@@ -139,6 +141,8 @@ export interface PublicPlayer {
   hp: number;
   max_hp: number;
   alive: boolean;
+  /** Left the table: their place is no longer there. */
+  gone: boolean;
   hand_count: number;
   equipment: Card[];
   gold: number;
@@ -773,7 +777,7 @@ export class GameState {
     const targeting = C.targetingOf(kind);
     if (targeting === "none") return targets;
     // A Ghost goes on someone who is out of the game (not on a second card of the same name).
-    if (targeting === "eliminated") return this.players.filter((o) => !o.alive).map((o) => o.seat);
+    if (targeting === "eliminated") return this.players.filter((o) => !o.alive && !o.gone).map((o) => o.seat);
     for (const other of this.aliveSeats()) {
       if (other === seat && kind !== C.TEQUILA_CARD) continue;
       let ok = false;
@@ -1207,6 +1211,7 @@ export class GameState {
       return {
         seat: p.seat,
         name: p.name,
+        gone: p.gone,
         // Picks stay secret until everyone has chosen.
         character: this.phase !== Phase.CHOOSE_CHARACTER || p.seat === seat ? p.character : "",
         role: showsRole ? p.role : "",
@@ -1412,6 +1417,7 @@ export class GameState {
     if (type === "pick_character") return this.pickCharacter(seat, str(action.character));
     if (this.phase === Phase.CHOOSE_CHARACTER) return "Everyone must choose a character first.";
     if (type === "sid_heal") return this.sidHeal(seat, Array.isArray(action.card_ids) ? action.card_ids : []);
+    if (type === "quit") return this.quit(seat);
     if (!this.isValidSeat(seat) || seat !== this.getActorSeat()) return "It is not your move.";
     if (this.turnLog.boast_pending && type !== "feat_boast_place") return "Place your Fame token first.";
     if (this.joshCard && type !== "gr_josh_use") return `Play the ${C.displayName(this.joshCard.kind)} you drew first.`;
@@ -3017,6 +3023,26 @@ export class GameState {
     }
   }
 
+  /** Whether a player can walk out right now: not in the middle of a card or a choice. */
+  canQuit(): boolean {
+    return this.phase === Phase.PLAY && !this.joshCard && !this.turnLog.boast_pending;
+  }
+
+  /** A bot gives up and leaves the table for good: its character is out, and its place goes. */
+  private quit(seat: number): string {
+    const p = this.players[seat];
+    if (!p?.alive || p.gone || this.humanSeats.includes(seat)) return "You can't do that.";
+    if (!this.canQuit()) return "Not in the middle of something.";
+    p.gone = true;
+    p.ghost = "";
+    this.addLog(`${p.name} has had enough and leaves the game.`);
+    const first = this.firstOut;
+    this.eliminate(p, -1);
+    this.firstOut = first; // The Dead Man is someone who can come back.
+    this.continueAfterAction();
+    return "";
+  }
+
   /** An eliminated player's cards go to Vulture Sam if he is alive, otherwise to the discard pile. */
   private collectCardsOf(p: PlayerState): void {
     // Gold Rush equipment goes back to the bottom of the equipment deck; Vulture Sam cannot take it.
@@ -3097,7 +3123,10 @@ export class GameState {
       }
     }
     if (!wardenAlive) {
-      this.winners = drifterAlive && this.standingCount() === 1 ? R.TEAM_DRIFTER : R.TEAM_BANDITS;
+      // A Sheriff who walks out leaves the win to the Outlaws, or to the Renegade when none are left.
+      const walkedOut = this.players.some((p) => p.role === R.WARDEN && p.gone);
+      const outlaw = this.players.some((p) => this.stands(p) && p.role === R.BANDIT);
+      this.winners = drifterAlive && (this.standingCount() === 1 || (walkedOut && !outlaw)) ? R.TEAM_DRIFTER : R.TEAM_BANDITS;
     } else if (outlawsAlive === 0) {
       this.winners = R.TEAM_LAW;
     } else return false;
@@ -4788,6 +4817,7 @@ export class GameState {
 
   /** Whether an eliminated player gets this turn after all. */
   private comesBack(p: PlayerState): boolean {
+    if (p.gone) return false;
     if (this.ev(Ev.GHOST_TOWN)) {
       p.alive = true;
       p.ghost = "town";
@@ -4803,7 +4833,7 @@ export class GameState {
       return true;
     }
     if (this.ev(Ev.BONE_ORCHARD)) {
-      const dead = this.players.filter((o) => !o.alive);
+      const dead = this.players.filter((o) => !o.alive && !o.gone);
       const other = dead[this.rng.range(0, dead.length - 1)];
       [p.role, other.role] = [other.role, p.role];
       this.returnToPlay(p, 1);
@@ -5158,7 +5188,7 @@ export class GameState {
     let to = p.seat;
     if (car.kind === C.RC_GHOST_CAR || car.kind === C.RC_LUMBER || mustGive) {
       const seats = this.players
-        .filter((o) => (car.kind === C.RC_GHOST_CAR ? o.role !== R.WARDEN || this.freeForAll() : o.alive) && !(mustGive && o.seat === p.seat))
+        .filter((o) => !o.gone && (car.kind === C.RC_GHOST_CAR ? o.role !== R.WARDEN || this.freeForAll() : o.alive) && !(mustGive && o.seat === p.seat))
         .map((o) => o.seat);
       const enemy = pickEnemy(this, p.seat, seats.filter((o) => this.players[o].alive));
       const liked = car.kind === C.RC_LUMBER ? enemy : seats.includes(p.seat) ? p.seat : seats.find((o) => o !== enemy && this.players[o].alive) ?? -1;

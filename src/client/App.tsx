@@ -269,7 +269,7 @@ export function App() {
     setStatus(null);
   };
 
-  const chatBox = atTable ? (
+  const chatBox = lobby && (atTable || screen === "table") ? (
     <Chat
       lines={chat}
       me={lobby.members.find((m) => m.id === lobby.you)?.name ?? ""}
