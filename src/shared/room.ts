@@ -151,6 +151,8 @@ export class Room {
   private saidToBots = 0;
   /** Bots that have said goodbye and leave as soon as the game allows it. */
   private leaving: number[] = [];
+  /** Bots picked to leave: from then on their goodbye is all they say. */
+  private fedUpBots = new Set<number>();
   /** A seat being auto-played because its human went quiet. */
   autopilotSeat = -1;
   /** Seats whose human left mid-game, by lower-case name, so they can rejoin. */
@@ -308,23 +310,21 @@ export class Room {
     const state = this.state;
     if (!state || state.isOver()) return;
     this.saidToBots += 1;
-    const fedUp = this.saidToBots >= BOT_PATIENCE;
     const playing = () => !this.closed && this.state === state && !state.isOver();
     const say = (seat: number, text: string) => this.addChat(state.players[seat].name.replace(/ \(bot\)$/, ""), text);
-    const bots = shuffled(state.players.filter((p) => this.seatOwners[p.seat] === "" && !p.gone).map((p) => p.seat));
+    const bots = shuffled(state.players.filter((p) => this.seatOwners[p.seat] === "" && !p.gone && !this.fedUpBots.has(p.seat)).map((p) => p.seat));
+    const quitter = this.saidToBots >= BOT_PATIENCE ? bots.pop() : undefined;
+    if (quitter !== undefined) this.fedUpBots.add(quitter);
     bots.forEach((seat, i) => {
       this.timers.set(() => {
-        if (playing() && !state.players[seat].gone && !this.leaving.includes(seat)) say(seat, BOT_REPLY);
+        if (playing() && !this.fedUpBots.has(seat)) say(seat, BOT_REPLY);
       }, REPLY_AFTER + i * REPLY_EVERY);
     });
-    if (!fedUp) return;
+    if (quitter === undefined) return;
     this.timers.set(() => {
       if (!playing()) return;
-      const able = state.players.filter((p) => this.seatOwners[p.seat] === "" && !p.gone && !this.leaving.includes(p.seat));
-      if (able.length === 0) return;
-      const seat = able[Math.floor(Math.random() * able.length)].seat;
-      say(seat, BOT_GOODBYE);
-      this.leaving.push(seat);
+      say(quitter, BOT_GOODBYE);
+      this.leaving.push(quitter);
       this.publish();
     }, REPLY_AFTER + bots.length * REPLY_EVERY + REPLY_AFTER);
   }

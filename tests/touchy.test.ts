@@ -140,3 +140,28 @@ test("a bot that is out already can walk out too: only its place goes", () => {
   expect(s.isOver()).toBe(false);
   expect(s.logLines.some((l) => l.includes("is out!"))).toBe(false);
 });
+
+test("the bot that is picked to leave only says goodbye, also when messages come in quickly", () => {
+  for (const pause of [5000, 0, 900]) {
+    const { c, chat, room, s } = botGame();
+    for (let i = 1; i <= 4; i++) room.say("me", "hi");
+    c.run(9000);
+    s.phase = Phase.PLAY;
+    const from = chat.length;
+    for (let i = 0; i < 3; i++) {
+      room.say("me", "hello?");
+      c.run(pause);
+    }
+    c.run(9000);
+    const after = chat.slice(from);
+    const quitters = after.filter((l) => l.text === BOT_GOODBYE).map((l) => l.name);
+    expect(new Set(quitters).size).toBe(quitters.length);
+    expect(quitters.length).toBeGreaterThan(0);
+    // The first one was picked with the first of these messages: not one more answer from it.
+    expect(after.filter((l) => l.name === quitters[0] && l.text === BOT_REPLY)).toHaveLength(0);
+    for (const name of quitters) {
+      const lines = after.filter((l) => l.name === name);
+      expect(lines.at(-1)!.text).toBe(BOT_GOODBYE);
+    }
+  }
+});
