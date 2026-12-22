@@ -363,12 +363,31 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
 
   // Panico!, Cat Balou and the like, straight on the table: a card in front of a player is
   // that card, anywhere else on the player is a random card from their hand.
+  // Drawing from a player, or a card in front of one: they are tapped on the table, not picked from a list.
+  const drawAtSeats = view.phase === Phase.DRAW && myMove
+    ? view.draw_choices.filter((c) => ["draw_hand", "legend_jesse_look", "vera_copy", "draw_play"].includes(c.type) && !players[Number(c.target)]?.gone)
+    : [];
+  const drawsCards = drawAtSeats.some((c) => c.type === "draw_play");
+  const drawHint = drawAtSeats.length === 0 ? "Pick how you draw." : {
+    draw_hand: "Tap a glowing player to draw from their hand, or draw from the deck.",
+    legend_jesse_look: "Tap a glowing player to look at their hand.",
+    vera_copy: "Tap a glowing player to take their ability.",
+    draw_play: "Tap a card in front of a player to take it, or draw from the deck.",
+  }[drawAtSeats[0].type as "draw_hand"];
+  const drawFrom = (seat: number, cardId?: number) => {
+    const mine = drawAtSeats.filter((c) => c.target === seat && (cardId === undefined || c.card_id === cardId));
+    if (mine.length === 1) doSend(mine[0]);
+    else if (mine.length > 1) setToast("Tap the card you want to take.");
+  };
+
   const onSeatTapped = (seat: number) => {
+    if (drawAtSeats.length > 0) return drawFrom(seat);
     if (ask) return answer(ask.options.findIndex((o) => o.seat === seat));
     if (readyToAim && aimsAtCards && !onlyInPlay && players[seat].hand_count > 0) sendAt(seat);
     else onTarget(seat); // An empty hand leaves only the cards in play: the buttons list them.
   };
   const onSeatCardTapped = (seat: number, card: Card) => {
+    if (drawsCards) return drawFrom(seat, card.id);
     if (!readyToAim) return;
     if (C.isGold(card.kind)) setToast(`The ${cardName(card.kind)} can't be taken: it is a Gold Rush card.`);
     else sendAt(seat, card.id);
@@ -382,6 +401,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
 
   // Seats you can aim the selected card at.
   const targets = useMemo<number[]>(() => {
+    if (drawAtSeats.length > 0) return [...new Set(drawAtSeats.map((c) => Number(c.target)))];
     if (ask) return ask.options.flatMap((o) => (o.seat === undefined ? [] : [o.seat]));
     if (mode && selectedTarget === -1 && myMove && view.phase === Phase.PLAY) return modeWantsCard ? [] : mode.targets;
     if (!selected || selectedTarget !== -1 || !myMove || view.phase !== Phase.PLAY) return [];
@@ -407,7 +427,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         return make("Waiting for the others", `Still choosing: ${waiting.join(", ")}.`, "neutral");
       }
       case Phase.DRAW:
-        if (myMove) return make("Draw your cards", "Pick how you draw.", "you");
+        if (myMove) return make("Draw your cards", drawHint, "you");
         return make(`${name(view.current_seat)} is drawing`, "", "neutral");
       case Phase.FLIP: {
         const { seat, kind, cards, ask: question } = view.flip!;
@@ -507,7 +527,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
       if (view.offers.length === 0) return <span className="muted">Waiting for {view.choosing.length || "everyone"} more to choose a character…</span>;
       return <><b className="hl">Your move.</b> <span className="muted">Choose one of your two characters.</span></>;
     }
-    if (view.phase === Phase.DRAW && myMove) return <><b className="hl">Your move.</b> <span className="muted">Pick how you draw.</span></>;
+    if (view.phase === Phase.DRAW && myMove) return <><b className="hl">Your move.</b> <span className="muted">{drawAtSeats.length > 0 ? "Tap a glowing player." : "Pick how you draw."}</span></>;
     if (sidMode) return <><b className="hl">Sid Ketchum.</b> <span className="muted">Tap two cards to discard.</span></>;
     if (!myMove) {
       if (view.actor_seat < 0) return null;
@@ -632,7 +652,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         if (view.flip?.kind === JAIL_HEART) btn("Draw! instead", () => doSend({ type: "choose_flip", card_id: -1 }));
         break;
       case Phase.DRAW:
-        for (const choice of view.draw_choices) btn(cleanText(choice.label ?? choice.type), () => doSend(choice), "", JSON.stringify(choice));
+        for (const choice of view.draw_choices) if (!drawAtSeats.includes(choice)) btn(cleanText(choice.label ?? choice.type), () => doSend(choice), "", JSON.stringify(choice));
         break;
     }
   })();
@@ -709,7 +729,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         onTop={oval && oneOnTop && i === perSide + 1}
         callout={callouts[p.seat]}
         onTarget={onSeatTapped}
-        onTargetCard={readyToAim && aimsAtCards ? onSeatCardTapped : undefined}
+        onTargetCard={drawsCards || (readyToAim && aimsAtCards) ? onSeatCardTapped : undefined}
         onInspectCharacter={(seat) => setPop({ kind: "character", seat })}
         onInspectCard={(card, seat) => {
           if (modeWantsCard && seat === mySeat && mode?.cards.includes(card.id)) setModeCard(card.id);
