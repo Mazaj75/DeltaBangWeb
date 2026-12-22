@@ -399,7 +399,11 @@ export class Room {
       case Phase.RESPOND:
         if (state.applyAction(seat, { type: "respond", card_id: -1 }) === "") return;
         if (state.pending.reason === "emporio") state.applyAction(seat, { type: "take_revealed", card_id: state.pending.cards[0].id });
+        else if (state.pending.reason === "toll") state.applyAction(seat, { type: "respond", card_id: state.players[seat].hand[0].id });
         else if (state.pending.reason === "brawl") state.applyAction(seat, { type: "brawl_take", card_id: -1 });
+        break;
+      case Phase.FLIP:
+        state.applyAction(seat, { type: "choose_flip", card_id: state.bestFlip() });
         break;
       case Phase.PLAY:
         state.applyAction(seat, { type: "end_turn" });

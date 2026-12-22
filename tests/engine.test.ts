@@ -98,6 +98,17 @@ function equip(state: GameState, seat: number, kind: string) {
   return card;
 }
 
+/** Puts a green card in front of a player as if it was played last turn. */
+function readyGreen(state: GameState, seat: number, kind: string) {
+  const card = equip(state, seat, kind);
+  card.turn = state.turnNumber - 1;
+  return card;
+}
+
+function useGreen(state: GameState, seat: number, cardId: number, target = -1, targetCard = -1): string {
+  return state.applyAction(seat, { type: "use_green", card_id: cardId, target, target_card: targetCard });
+}
+
 function setSuitInHand(state: GameState, seat: number, cardId: number, suit: string): void {
   for (const card of state.players[seat].hand) if (card.id === cardId) card.suit = suit;
 }
@@ -688,7 +699,7 @@ describe("Dodge City", () => {
     const kinds = new Set(C.buildDeck(BOTH).map((c) => c.kind));
     for (const k of [C.SOMBRERO, C.DERRINGER, C.HIDEOUT, C.BINOCULAR, C.PONY_EXPRESS]) check(kinds.has(k), `the deck has a ${k}`);
     check(Ch.pool([C.SET_BASE]).length === 16, "the base game has 16 characters");
-    check(Ch.pool(BOTH).length === 26, "Dodge City adds its 10 built characters");
+    check(Ch.pool(BOTH).length === 31, "Dodge City adds its 15 characters");
     check(!Ch.pool([C.SET_BASE]).includes(Ch.APACHE_KID), "Dodge City characters need their set");
     const state = new GameState();
     checkOk(state.setup(["A", "B", "C", "D", "E", "F", "G"], 4242, false, BOTH), "setup with Dodge City");
@@ -800,9 +811,11 @@ describe("Dodge City", () => {
 
     const pony = rig(FOUR, [], BOTH);
     const ponyCard = give(pony, 0, C.PONY_EXPRESS);
-    const before = pony.players[0].hand.length;
-    checkOk(play(pony, 0, ponyCard), "the Pony Express is played");
-    check(pony.players[0].hand.length === before - 1 + 3, "and draws 3 cards");
+    checkOk(play(pony, 0, ponyCard), "the Pony Express is put in play");
+    check(pony.players[0].hand.length === 0 && useGreen(pony, 0, ponyCard) !== "", "a green card waits for the next turn");
+    pony.players[0].equipment[0].turn = pony.turnNumber - 1;
+    checkOk(useGreen(pony, 0, ponyCard), "then it is used");
+    check(pony.players[0].hand.length === 3 && pony.players[0].equipment.length === 0, "and draws 3 cards");
   });
 
   test("active characters", () => {
@@ -936,7 +949,7 @@ describe("Dodge City", () => {
 
   test("Howitzer", () => {
     const h = rig(FOUR, [], BOTH);
-    checkOk(play(h, 0, give(h, 0, C.HOWITZER)), "the Howitzer is fired");
+    checkOk(useGreen(h, 0, readyGreen(h, 0, C.HOWITZER).id), "the Howitzer is fired");
     check(h.phase === Phase.RESPOND && h.getActorSeat() === 1, "the next player must answer");
     checkOk(respond(h, 1, give(h, 1, C.DODGE)), "one Mancato! answers it");
     check(h.getActorSeat() === 2, "then the next player is asked");
@@ -964,16 +977,16 @@ describe("Dodge City", () => {
     check(wagon.players[0].hand.length === 1 && wagon.players[2].hand.length === 0, "the card moved to the user");
 
     const pep = rig(FOUR, [], BOTH);
-    checkOk(play(pep, 0, give(pep, 0, C.PEPPERBOX), 1), "the Pepperbox fires at the neighbour");
+    checkOk(useGreen(pep, 0, readyGreen(pep, 0, C.PEPPERBOX).id, 1), "the Pepperbox fires at the neighbour");
     check(pep.phase === Phase.RESPOND && pep.getActorSeat() === 1 && pep.shotsThisTurn === 0, "the target must answer; the BANG! is not counted");
   });
 
   test("Can Can", () => {
     const can = rig(FOUR, [], BOTH);
-    const card = give(can, 0, C.CAN_CAN);
+    const card = readyGreen(can, 0, C.CAN_CAN);
     give(can, 2, C.DODGE);
-    check(can.getValidTargets(0, C.CAN_CAN).includes(2), "Can Can reaches any player");
-    checkOk(can.applyAction(0, { type: "play", card_id: card, target: 2, target_card: -1 }), "Can Can on a player two seats away");
+    check(can.greenTargets(0, card).includes(2), "Can Can reaches any player");
+    checkOk(useGreen(can, 0, card.id, 2), "Can Can on a player two seats away");
     check(can.players[2].hand.length === 0, "that player discards a card");
     check(can.totalCardCount() === C.deckSize(BOTH), "no cards lost");
   });
@@ -1105,16 +1118,15 @@ describe("Gold Rush", () => {
     corsa.players[0].gold = 5;
     corsa.players[0].hp = 1;
     putInMarket(corsa, 0, C.GR_CORSA);
-    checkOk(corsa.applyAction(0, { type: "gr_buy", index: 0 }), "buy the Gold Rush");
-    check(corsa.players[0].hp === corsa.players[0].maxHp, "regains all life points");
     const turnBefore = corsa.turnNumber;
-    corsa.applyAction(0, { type: "end_turn" });
+    checkOk(corsa.applyAction(0, { type: "gr_buy", index: 0 }), "buy the Gold Rush: the turn ends at once");
+    check(corsa.players[0].hp === corsa.players[0].maxHp, "regains all life points");
     check(corsa.currentSeat === 0 && corsa.turnNumber === turnBefore + 1, "the same player plays another turn");
 
     const pick = rig(FOUR, [], GOLD);
     putInFront(pick, 0, C.GR_PICKAXE);
     const before = pick.players[0].hand.length;
-    pick.drawTurnCards(pick.players[0]);
+    pick.beginDraw(pick.players[0]);
     check(pick.players[0].hand.length === before + 3, "the Pickaxe adds a card to phase 1");
 
     const belt = rig(FOUR, [], GOLD);
@@ -1185,7 +1197,7 @@ describe("Legends", () => {
     }
     check(withLegend === 10, "10 legend sides are in the rulebook");
     check(Ch.LEGEND_CHARACTERS.legend_el_gringo.hp === 3, "El Gringo has 3 life points");
-    check(Ch.pool(LEG).length === 16, "Legends does not change the deal yet");
+    check(Ch.pool(LEG).length === 16, "Legends is played with its own 16");
   });
 
   test("legend abilities", () => {
@@ -1201,8 +1213,10 @@ describe("Legends", () => {
     check(bart.players[0].hand.length === 2 && bart.players[0].hp === 3, "Legend Bart draws 2 cards when hit");
     const cal = rig(FOUR, [Ch.LEGEND_CALAMITY_JANET], LEG);
     check(cal.countsAs(cal.players[0], C.TONIC, C.DODGE), "a Birra answers a BANG! for legend Calamity Janet");
-    check(cal.playKind(cal.players[0], { id: 900030, kind: C.TONIC, suit: "hearts", rank: 5 }) === C.SHOT, "a Birra plays as a BANG!");
-    check(cal.playKind(cal.players[0], { id: 900031, kind: C.MUSTANG }) === C.MUSTANG, "equipment is not turned into a BANG!");
+    check(cal.countsAs(cal.players[0], C.MUSTANG, C.DODGE), "so does a Mustang");
+    const mustang = give(cal, 0, C.MUSTANG);
+    checkOk(cal.applyAction(0, { type: "calamity_bang", card_id: mustang, target: 1 }), "any card can be a BANG!");
+    check(cal.phase === Phase.RESPOND && cal.shotsThisTurn === 1, "and it is the BANG! of the turn");
     check(!sid.countsAs(sid.players[0], C.TONIC, C.DODGE), "the base Sid Ketchum still needs a Mancato!");
   });
 
@@ -1246,7 +1260,7 @@ describe("Legends", () => {
     checkOk(play(sid, 0, give(sid, 0, C.SHOT), 1), "the first BANG! of the turn");
     checkOk(respond(sid, 1, -1), "the target takes the first BANG!");
     check(sid.players[0].freeBang, "the first BANG! doesn't use the free one");
-    checkOk(play(sid, 0, give(sid, 0, C.SHOT), 1), "the free BANG! after the first");
+    checkOk(sid.applyAction(0, { type: "legend_bang", target: 1 }), "the free BANG! needs no card");
     check(!sid.players[0].freeBang && sid.players[0].freeBangUsed, "the free BANG! is used once");
 
     const kit = rig(FOUR, [Ch.LEGEND_KIT_CARLSON], LEG);
@@ -1261,6 +1275,8 @@ describe("Legends", () => {
     const taken = give(jesse, 1, C.SHOT);
     jesse.beginDraw(jesse.players[0]);
     check(jesse.phase === Phase.DRAW, "Legend Jesse Jones looks at another hand");
+    check(jesse.applyAction(0, { type: "legend_jesse_take", target: 1, card_id: taken }) !== "", "he picks whose hand to look at first");
+    checkOk(jesse.applyAction(0, { type: "legend_jesse_look", target: 1 }), "look at one hand");
     checkOk(jesse.applyAction(0, { type: "legend_jesse_take", target: 1, card_id: taken }), "take the card from that hand");
     check(jesse.players[0].hand.length === 2 && jesse.players[1].hand.length === 0, "one from the hand, one from the deck");
 
@@ -1341,6 +1357,7 @@ describe("Legends", () => {
     flip.players[0].hp = 2;
     checkOk(flip.applyAction(0, { type: "feat_boast" }), "boast with the last token");
     checkOk(flip.applyAction(0, { type: "feat_boast_place", feat: F.MAN_NO_NAME }), "place the last token");
+    check(flip.players[0].character === Ch.LEGEND_SID_KETCHUM, "the character card is turned to its Legend side");
     check(flip.players[0].legend && flip.players[0].hp === 3, "no Fame tokens left: a Legend at 3 life points");
     flip.players[1].legend = true;
     flip.players[1].hp = 3;
@@ -1355,7 +1372,11 @@ describe("Legends", () => {
     v.players[2].character = Ch.VULTURE_SAM;
     v.players[2].fame = 0;
     v.checkLegend(v.players[2]);
-    check(!v.players[2].legend, "Vulture Sam never becomes a Legend");
+    check(v.players[2].character === Ch.LEGEND_VULTURE_SAM, "Vulture Sam becomes a Legend like anyone else");
+    v.damage(v.players[2], 4, 0);
+    check(v.players[2].alive && v.players[2].hp === 4 && v.players[2].character === Ch.VULTURE_SAM && !v.players[2].legend, "eliminated as a Legend, he is back on his normal side with 4 life points");
+    v.checkLegend(v.players[2]);
+    check(!v.players[2].legend, "and can't become a Legend again");
   });
 });
 
@@ -1654,4 +1675,232 @@ test("the game says why a card can't be played", () => {
   const other = give(s, 1, C.SHOT);
   expect(s.getView(1).blocked[other]).toBe("It is not your turn.");
   expect(Object.keys(s.getView(1).blocked)).not.toContain(String(beer));
+});
+
+describe("rules checked against the official rulebooks", () => {
+  const suits = (kind: string, sets = [C.SET_BASE, C.SET_DODGE_CITY]) =>
+    C.buildDeck(sets).filter((c) => c.kind === kind).map((c) => `${c.rank} ${c.suit}`);
+
+  test("printed suits", () => {
+    expect(suits(C.STAGECOACH)).toEqual(["9 spades", "9 spades"]);
+    expect(suits(C.PEPPERBOX)).toEqual(["1 hearts"]);
+    expect(suits(C.SCHIVATA)).toEqual(["7 diamonds", "13 hearts"]);
+  });
+
+  test("losing a Duello! you started is your own doing", () => {
+    const s = rig(FOUR, [Ch.WILLY_THE_KID, Ch.EL_GRINGO]);
+    s.currentSeat = 1;
+    const duel = give(s, 1, C.STANDOFF);
+    give(s, 0, C.STAGECOACH);
+    checkOk(play(s, 1, duel, 0), "El Gringo starts a Duello!");
+    checkOk(respond(s, 0, give(s, 0, C.SHOT)), "the other answers");
+    checkOk(respond(s, 1), "El Gringo backs down");
+    expect(s.players[1].hand.length).toBe(0); // FAQ Q21: he draws nothing
+    expect(s.players[0].hand.length).toBe(1);
+    const t = rig(FOUR);
+    t.currentSeat = 1;
+    t.players[1].hp = 1;
+    t.players[1].character = Ch.BART_CASSIDY;
+    checkOk(play(t, 1, give(t, 1, C.STANDOFF), 0), "an Outlaw starts a Duello!");
+    checkOk(respond(t, 0, give(t, 0, C.SHOT)), "the Sheriff answers");
+    checkOk(respond(t, 1), "and the Outlaw is out");
+    expect(t.players[1].alive).toBe(false);
+    expect(t.logLines.some((l) => l.includes("bounty"))).toBe(false); // FAQ Q23
+  });
+
+  test("Suzy Lafayette waits for the end of a Duello!", () => {
+    const s = rig(FOUR, [Ch.SUZY_LAFAYETTE, Ch.WILLY_THE_KID]);
+    checkOk(play(s, 0, give(s, 0, C.STANDOFF), 1), "her last card is a Duello!");
+    expect(s.players[0].hand.length).toBe(0);
+    checkOk(respond(s, 1), "the other backs down");
+    expect(s.players[0].hand.length).toBe(1);
+    const t = rig(FOUR, [Ch.SUZY_LAFAYETTE]);
+    checkOk(play(t, 0, give(t, 0, C.SHOT), 1), "her last card is a BANG!");
+    expect(t.players[0].hand.length).toBe(1);
+  });
+
+  test("a Dynamite skips players who already have one", () => {
+    const s = rig(FOUR, [], BOTH);
+    equip(s, 1, C.DYNAMITE);
+    equip(s, 2, C.DYNAMITE);
+    setCard(s, 0, "hearts");
+    checkOk(s.applyAction(0, { type: "end_turn" }), "seat 1 checks theirs");
+    expect(s.players.map((p) => p.equipment.filter((c) => c.kind === C.DYNAMITE).length)).toEqual([0, 0, 1, 1]);
+  });
+
+  test("on Belle Star's turn the green cards of the others do nothing", () => {
+    for (const shooter of [Ch.BELLE_STAR, Ch.WILLY_THE_KID]) {
+      const s = rig(FOUR, [shooter], BOTH);
+      const hat = readyGreen(s, 1, C.SOMBRERO);
+      checkOk(play(s, 0, give(s, 0, C.SHOT), 1), "a BANG!");
+      expect(hat.id in s.getOptions(1)).toBe(shooter !== Ch.BELLE_STAR);
+      expect(respond(s, 1, hat.id) === "").toBe(shooter !== Ch.BELLE_STAR);
+    }
+  });
+
+  test("green cards are offered with their targets", () => {
+    const s = rig(FOUR, [], BOTH);
+    const knife = readyGreen(s, 0, C.KNIFE);
+    const can = readyGreen(s, 0, C.CAN_CAN);
+    const mustang = equip(s, 2, C.MUSTANG);
+    const modes = s.getModes(0);
+    expect(modes.find((m) => m.cards[0] === knife.id)!.targets).toEqual([1, 3]);
+    expect(modes.find((m) => m.cards[0] === can.id)).toMatchObject({ targets: [2], choice: true });
+    checkOk(useGreen(s, 0, can.id, 2, mustang.id), "Can Can on a card in play");
+    expect(s.players[2].equipment.length).toBe(0);
+  });
+
+  test("Gold Rush: the Pickaxe helps everyone, Raddie Snake and Josh McCloud", () => {
+    for (const [who, cards] of [[Ch.BILL_NOFACE, 2], [Ch.PIXIE_PETE, 4], [Ch.WILLY_THE_KID, 3]] as [string, number][]) {
+      const s = rig(FOUR, [who], GOLD);
+      s.players[0].equipment.push({ id: 990000, kind: C.GR_PICKAXE });
+      s.beginDraw(s.players[0]);
+      expect(s.players[0].hand.length, who).toBe(cards);
+    }
+    const r = rig(FOUR, [Ch.RADDIE_SNAKE], GOLD);
+    r.players[0].equipment.push({ id: 990000, kind: C.GR_GOLD_PAN });
+    r.players[0].gold = 9;
+    for (let i = 0; i < 4; i++) checkOk(r.applyAction(0, { type: "gr_draw_gold" }), `nugget ${i + 1}`);
+    expect(r.applyAction(0, { type: "gr_draw_gold" })).not.toBe("");
+
+    const j = rig(FOUR, [Ch.JOSH_MCCLOUD], GOLD);
+    j.players[0].gold = 5;
+    j.players[0].hp = 2;
+    j.equipDeck.push({ id: 990001, kind: C.GR_SHOT });
+    checkOk(j.applyAction(0, { type: "gr_josh" }), "Josh draws a Shot");
+    expect(j.applyAction(0, { type: "end_turn" })).not.toBe("");
+    checkOk(j.applyAction(0, { type: "gr_josh_use", target: 0 }), "and plays it at once");
+    expect(j.players[0].hp).toBe(3);
+    checkOk(j.applyAction(0, { type: "end_turn" }), "then goes on");
+  });
+
+  test("Don Bell gets no extra turn for a turn lost to Jail", () => {
+    const s = rig(FOUR, [Ch.WILLY_THE_KID, Ch.DON_BELL], GOLD);
+    equip(s, 1, C.JAIL);
+    for (let i = 0; i < 4; i++) setCard(s, i, "diamonds");
+    checkOk(s.applyAction(0, { type: "end_turn" }), "Don Bell stays in Jail");
+    expect(s.currentSeat).toBe(2);
+  });
+
+  test("Vera Custer and Vulture Sam share a player's cards", () => {
+    const s = rig([R.WARDEN, R.BANDIT, R.BANDIT, R.DRIFTER], [Ch.VULTURE_SAM, Ch.WILLY_THE_KID, Ch.VERA_CUSTER], BOTH);
+    s.players[2].copied = Ch.VULTURE_SAM;
+    for (const k of [C.SHOT, C.DODGE, C.STAGECOACH]) give(s, 1, k);
+    s.damage(s.players[1], 4, 3);
+    expect([s.players[2].hand.length, s.players[0].hand.length]).toEqual([2, 1]);
+  });
+});
+
+describe("Legends change the character", () => {
+  const legend = (id: string, others: string[] = []) => rig(FOUR, [id, ...others], LEG);
+
+  test("setup: 4 cards each, 5 for the sixth player on, base characters only", () => {
+    const s = new GameState();
+    s.setup(["A", "B", "C", "D", "E", "F", "G"], 5, true, LEG);
+    const total = () => s.players.map((p) => p.hand.length);
+    s.players.forEach((p) => p.offers.includes(Ch.KIT_CARLSON) && p.offers.reverse());
+    s.pickDefaults();
+    const sheriff = s.wardenSeat();
+    expect(total().filter((_, i) => i !== s.currentSeat)).toEqual(
+      s.players.filter((p) => p.seat !== s.currentSeat).map((p) => ((p.seat - sheriff + 7) % 7 >= 5 ? 5 : 4)),
+    );
+  });
+
+  test("Jourdonnais ignores a brown card on J, Q, K or A", () => {
+    for (const [rank, ignored] of [[12, true], [7, false]] as [number, boolean][]) {
+      const s = legend(Ch.WILLY_THE_KID, [Ch.LEGEND_JOURDONNAIS]);
+      give(s, 1, C.TONIC);
+      const cat = give(s, 0, C.SABOTAGE);
+      setCard(s, 0, "clubs", rank);
+      checkOk(play(s, 0, cat, 1), "Cat Balou on him");
+      expect(s.players[1].hand.length).toBe(ignored ? 1 : 0);
+      const shot = give(s, 0, C.SHOT);
+      setCard(s, 0, "clubs", rank);
+      checkOk(play(s, 0, shot, 1), "a BANG! at him");
+      expect(s.phase).toBe(ignored ? Phase.PLAY : Phase.RESPOND);
+      s.pending = {};
+      s.phase = Phase.PLAY;
+      const gat = give(s, 0, C.VOLLEY);
+      setCard(s, 0, "clubs", rank);
+      checkOk(play(s, 0, gat), "a Gatling!");
+      expect(s.getActorSeat()).toBe(ignored ? 2 : 1);
+    }
+  });
+
+  test("Black Jack draws until the sum is over 21", () => {
+    const s = legend(Ch.LEGEND_BLACK_JACK);
+    [13, 1, 5].forEach((rank, i) => setCard(s, i, "clubs", rank)); // 10 + 11 = 21, one more
+    s.beginDraw(s.players[0]);
+    expect(s.players[0].hand.length).toBe(3);
+  });
+
+  test("Paul Regret costs the shooter another card", () => {
+    const s = legend(Ch.WILLY_THE_KID, [Ch.LEGEND_PAUL_REGRET]);
+    s.players[0].weapon = { id: 990000, kind: C.CARBINE };
+    const shot = give(s, 0, C.SHOT);
+    expect(s.getValidTargets(0, C.SHOT)).not.toContain(1);
+    const spare = give(s, 0, C.TONIC);
+    checkOk(play(s, 0, shot, 1), "shoot at him");
+    expect(s.pending.reason).toBe("toll");
+    expect(respond(s, 0)).not.toBe("");
+    checkOk(respond(s, 0, spare), "discard another card");
+    expect(s.players[0].hand.length).toBe(0);
+    expect(s.getActorSeat()).toBe(1);
+  });
+
+  test("Rose Doolan plays a blue card as a Panico!, once a turn", () => {
+    const s = legend(Ch.LEGEND_ROSE_DOOLAN);
+    const mine = equip(s, 0, C.BARREL);
+    const theirs = equip(s, 2, C.MUSTANG);
+    checkOk(s.applyAction(0, { type: "rose_panic", card_id: mine.id, target: 2, target_card: theirs.id }), "take the Mustang");
+    expect(s.players[0].hand.map((c) => c.id)).toEqual([theirs.id]);
+    expect(s.applyAction(0, { type: "rose_panic", card_id: theirs.id, target: 2 })).not.toBe("");
+  });
+
+  test("Willy the Kid shoots a free BANG! instead of claiming a Feat", () => {
+    const s = legend(Ch.LEGEND_WILLY_THE_KID);
+    checkOk(s.applyAction(0, { type: "legend_bang", target: 1 }), "a free BANG!");
+    checkOk(respond(s, 1), "hit");
+    expect(s.players[1].hp).toBe(3);
+    expect(s.applyAction(0, { type: "legend_bang", target: 1 })).not.toBe("");
+  });
+
+  test("a Heart from the hand gets you out of Jail, if you want", () => {
+    for (const use of [true, false]) {
+      const s = legend(Ch.WILLY_THE_KID, [Ch.WILLY_THE_KID]);
+      s.humanSeats = [1];
+      equip(s, 1, C.JAIL);
+      const heart = give(s, 1, C.TONIC);
+      setCard(s, 0, "spades");
+      checkOk(s.applyAction(0, { type: "end_turn" }), "his turn starts");
+      expect(s.phase).toBe(Phase.FLIP);
+      expect(s.getView(0).flip!.cards).toEqual([]);
+      checkOk(s.applyAction(1, { type: "choose_flip", card_id: use ? heart : -1 }), "he chooses");
+      expect(s.currentSeat).toBe(use ? 1 : 2);
+    }
+  });
+
+  test("the last life point lets you keep 2 cards", () => {
+    const s = legend(Ch.WILLY_THE_KID);
+    s.players[0].hp = 1;
+    expect(s.handLimit(s.players[0])).toBe(2);
+  });
+
+  test("bots become Legends and use their abilities", () => {
+    let legends = 0;
+    for (let g = 1; g <= 60; g++) {
+      const s = new GameState();
+      s.setup(["A", "B", "C", "D", "E"], g, false, LEG);
+      let steps = 0;
+      while (!s.isOver() && steps++ < 20000) {
+        const seat = s.getActorSeat();
+        const action = chooseAction(s, seat);
+        expect(s.applyAction(seat, action), JSON.stringify(action)).toBe("");
+        expect(s.totalCardCount()).toBe(C.deckSize());
+      }
+      expect(s.isOver()).toBe(true);
+      legends += s.logLines.filter((l) => l.includes("becomes a Legend")).length;
+    }
+    expect(legends).toBeGreaterThan(20);
+  });
 });

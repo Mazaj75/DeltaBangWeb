@@ -11,7 +11,7 @@ import type { Card } from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import * as R from "../../shared/roles";
 import * as F from "../../shared/feats";
-import { Phase, REASON_BRAWL, REASON_EMPORIO, REASON_SHOT, REASON_STAMPEDE, REASON_STANDOFF, REASON_VOLLEY, RANDOM_HAND_CARD, type Action, type View } from "../../shared/game";
+import { DRAW_DON_BELL, DRAW_JOURDONNAIS, JAIL_HEART, Phase, REASON_TOLL, REASON_BRAWL, REASON_EMPORIO, REASON_SHOT, REASON_STAMPEDE, REASON_STANDOFF, REASON_VOLLEY, RANDOM_HAND_CARD, type Action, type Mode, type View } from "../../shared/game";
 import { CardBack, CardFace, CharacterCard, RoleCard } from "../components/Cards";
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
@@ -45,7 +45,7 @@ const HISTORY_LIMIT = 300;
 const FEED_SIZE = 3;
 
 const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRINGFIELD, C.RAG_TIME].includes(kind);
-const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.CAN_CAN].includes(kind);
+const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME].includes(kind);
 
 export function Table({ view, send, onLeave, error, tableCode, online }: {
   view: View;
@@ -57,6 +57,9 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
 }) {
   const [selected, setSelected] = useState<Card | null>(null);
   const [selectedTarget, setSelectedTarget] = useState(-1);
+  /** A green card in play or a character's own shot being used (instead of a hand card). */
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [modeCard, setModeCard] = useState(-1);
   const [selectedExtra, setSelectedExtra] = useState(-1);
   const [sidMode, setSidMode] = useState(false);
   const [sidPicks, setSidPicks] = useState<number[]>([]);
@@ -111,6 +114,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     setSelected(null);
     setSelectedTarget(-1);
     setSelectedExtra(-1);
+    setMode(null);
+    setModeCard(-1);
   }, []);
 
   const doSend = useCallback(
@@ -172,6 +177,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         (view.phase === Phase.PLAY && needsExtra(selected.kind) && view.hand.some((c) => c.id === selected.id));
       if (!stillValid) cancelSelection();
     }
+    if (mode && !view.modes.some((m) => m.id === mode.id)) cancelSelection();
     if (sidMode && !view.sid_heal_ok) {
       setSidMode(false);
       setSidPicks([]);
@@ -198,7 +204,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   // Escape or a right-click puts a selected card back.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pop && (selected || sidMode || docMode)) {
+      if (e.key === "Escape" && !pop && (selected || mode || sidMode || docMode)) {
         cancelSelection();
         setSidMode(false);
         setSidPicks([]);
@@ -207,7 +213,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       }
     };
     const menu = (e: MouseEvent) => {
-      if (!pop && (selected || sidMode || docMode)) {
+      if (!pop && (selected || mode || sidMode || docMode)) {
         e.preventDefault();
         cancelSelection();
         setSidMode(false);
@@ -222,7 +228,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       window.removeEventListener("keydown", key);
       window.removeEventListener("contextmenu", menu);
     };
-  }, [selected, sidMode, docMode, pop, cancelSelection]);
+  }, [selected, mode, sidMode, docMode, pop, cancelSelection]);
 
   const name = (seat: number) => playerName(players[seat]?.name ?? "");
 
@@ -230,7 +236,23 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   // Input
   // ===========================================================================
 
+  /** The mode still needs one of my cards. */
+  const modeWantsCard = mode !== null && mode.cards.length > 1 && modeCard === -1;
+  const aiming = mode !== null || selected !== null;
+  const aimsAtCards = mode ? mode.choice : selected !== null && needsCardChoice(selected.kind);
+  const startMode = (m: Mode) => {
+    cancelSelection();
+    if (!m.aim) return doSend(m.action);
+    setMode(m);
+    if (m.cards.length === 1) setModeCard(m.cards[0]);
+  };
+
   const onCardPressed = (card: Card) => {
+    if (mode) {
+      if (mode.cards.length > 1 && mode.cards.includes(card.id)) setModeCard(card.id === modeCard ? -1 : card.id);
+      else cancelSelection();
+      return;
+    }
     if (sidMode) {
       setSidPicks((p) => (p.includes(card.id) ? p.filter((x) => x !== card.id) : p.length < 2 ? [...p, card.id] : p));
       return;
@@ -280,28 +302,27 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     }
   };
 
+  const readyToAim = mode ? !modeWantsCard : selected !== null && !(needsExtra(selected.kind) && selectedExtra === -1);
+  const sendAt = (seat: number, targetCard = RANDOM_HAND_CARD) => {
+    if (mode) doSend({ ...mode.action, ...(modeCard !== -1 ? { card_id: modeCard } : {}), target: seat, target_card: targetCard });
+    else if (selected) doSend(playAction(selected.id, seat, targetCard));
+  };
   const onTarget = (seat: number) => {
-    if (!selected) return;
-    if (needsExtra(selected.kind) && selectedExtra === -1) return;
-    if (needsCardChoice(selected.kind)) {
-      setSelectedTarget(seat);
-      return;
-    }
-    doSend(playAction(selected.id, seat));
+    if (!readyToAim) return;
+    if (aimsAtCards) setSelectedTarget(seat);
+    else sendAt(seat);
   };
 
   // Panico!, Cat Balou and the like, straight on the table: a card in front of a player is
   // that card, anywhere else on the player is a random card from their hand.
   const onSeatTapped = (seat: number) => {
-    if (selected && needsCardChoice(selected.kind) && players[seat].hand_count > 0) {
-      if (needsExtra(selected.kind) && selectedExtra === -1) return;
-      doSend(playAction(selected.id, seat, RANDOM_HAND_CARD));
-    } else onTarget(seat); // An empty hand leaves only the cards in play: the buttons list them.
+    if (readyToAim && aimsAtCards && players[seat].hand_count > 0) sendAt(seat);
+    else onTarget(seat); // An empty hand leaves only the cards in play: the buttons list them.
   };
   const onSeatCardTapped = (seat: number, card: Card) => {
-    if (!selected) return;
+    if (!readyToAim) return;
     if (C.isGold(card.kind)) setToast(`The ${cardName(card.kind)} can't be taken: it is a Gold Rush card.`);
-    else doSend(playAction(selected.id, seat, card.id));
+    else sendAt(seat, card.id);
   };
 
   const playAction = (cardId: number, target = -1, targetCard = -1): Action => {
@@ -312,10 +333,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
 
   // Seats you can aim the selected card at.
   const targets = useMemo<number[]>(() => {
+    if (mode && selectedTarget === -1 && myMove && view.phase === Phase.PLAY) return modeWantsCard ? [] : mode.targets;
     if (!selected || selectedTarget !== -1 || !myMove || view.phase !== Phase.PLAY) return [];
     if (needsExtra(selected.kind) && selectedExtra === -1) return [];
     return view.options[selected.id] ?? [];
-  }, [selected, selectedTarget, selectedExtra, view, myMove]);
+  }, [selected, selectedTarget, selectedExtra, view, myMove, mode, modeWantsCard]);
 
   // ===========================================================================
   // Status (the banner in the middle of the table)
@@ -339,10 +361,15 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         return make(`${name(view.current_seat)} is drawing`, "", "neutral");
       case Phase.FLIP: {
         const { seat, kind, cards } = view.flip!;
-        const why = kind === C.JAIL ? "a Heart escapes from Jail" : kind === C.DYNAMITE ? "Spades 2 to 9 explode" : "a Heart makes the BANG! miss";
+        if (kind === JAIL_HEART) {
+          return seat === mySeat
+            ? { head: "You are in Jail", body: "Discard a Heart to get out, or draw!", mood: "you", cards, playable: true, take: "choose_flip" }
+            : { head: `${name(seat)} is in Jail`, body: "Discarding a Heart, or drawing?", mood: "neutral" };
+        }
+        const why = kind === C.JAIL ? "a Heart escapes from Jail" : kind === C.DYNAMITE ? "Spades 2 to 9 explode" : kind === DRAW_DON_BELL ? "Hearts or Diamonds give an extra turn" : kind === DRAW_JOURDONNAIS ? "J, Q, K or A ignores the card" : "a Heart makes the BANG! miss";
         return seat === mySeat
-          ? { head: `Draw! for the ${cardName(kind)}`, body: `Choose a card: ${why}.`, mood: "you", cards, playable: true, take: "choose_flip" }
-          : { head: `Draw! for the ${cardName(kind)}`, body: `${name(seat)} is choosing a card.`, mood: "neutral", cards };
+          ? { head: `Draw! for ${drawFor(kind)}`, body: `Choose a card: ${why}.`, mood: "you", cards, playable: true, take: "choose_flip" }
+          : { head: `Draw! for ${drawFor(kind)}`, body: `${name(seat)} is choosing a card.`, mood: "neutral", cards };
       }
       case Phase.RESPOND:
         return respondStatus();
@@ -360,6 +387,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     if (!me.alive) return make("You're out", "Watch the rest of the showdown.", "neutral");
     if (sidMode) return make("Sid Ketchum", `Tap two cards to discard for 1 health (${sidPicks.length} of 2).`, "you");
     if (docMode) return make("Doc Holyday", docPicks.length < 2 ? `Tap two cards to discard (${docPicks.length} of 2).` : "Now pick who to shoot.", "you");
+    if (mode) {
+      if (modeWantsCard) return make(mode.label, "Tap the card to use for it.", "you");
+      if (selectedTarget !== -1) return make("Pick a card", `Which of ${name(selectedTarget)}'s cards?`, "you");
+      return make(mode.label, mode.choice ? "Tap a card in front of a player, or the player for a random card from their hand." : "Tap a glowing seat.", "you");
+    }
     if (selected) {
       const cn = cardName(selected.kind);
       if (selectedExtra === -1 && needsExtra(selected.kind)) return make("Pick a second card", `It goes with the ${cn}: tap a card to discard.`, "you");
@@ -368,7 +400,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       return make("Pick a card", `Which of ${name(selectedTarget)}'s cards? Tap ${cn} again to put it back.`, "you");
     }
     return make("Your turn", view.can_shoot ? "Play cards, then end your turn." : "Bang! used. Play other cards or end your turn.", "you");
-  }, [view, selected, selectedTarget, selectedExtra, sidMode, sidPicks, docMode, docPicks]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, selected, selectedTarget, selectedExtra, sidMode, sidPicks, docMode, docPicks, mode, modeWantsCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function respondStatus(): Status {
     const p = view.pending;
@@ -396,6 +428,10 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         return mine
           ? { head: "General Store", body: "Tap a card to take it.", mood: "you", cards: p.cards, playable: true }
           : { head: "General Store", body: `${who} is choosing a card.`, mood: "neutral", cards: p.cards };
+      case REASON_TOLL:
+        return mine
+          ? { head: "Paul Regret", body: `Discard another card to shoot at ${name(Number(p.target))}.`, mood: "you" }
+          : { head: `${who} shoots ${name(Number(p.target))}`, body: `${who} must discard another card.`, mood: "neutral" };
       case REASON_STANDOFF: {
         const opponent = name(Number(p.opponent));
         if (mine) return { head: "Duello!", body: `Discard a Bang! or back down against ${opponent}.`, mood };
@@ -424,8 +460,9 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     let text = "Tap a glowing card.";
     if (view.phase === Phase.FLIP) text = "Choose one of the flipped cards.";
     else if (view.phase === Phase.DISCARD) text = "Tap a card to discard it.";
-    else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
+    else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_TOLL ? "Tap a card to discard it." : view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
     else if (docMode) text = docPicks.length < 2 ? "Tap two cards to discard." : "Pick who to shoot.";
+    else if (mode) text = modeWantsCard ? "Tap one of your glowing cards." : selectedTarget !== -1 ? "Choose which card." : mode.choice ? "Tap a glowing card or player." : "Tap a glowing seat.";
     else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? (needsCardChoice(selected.kind) ? "Tap a glowing card or player." : "Tap a glowing seat.") : "Choose which card to take.";
     return <><b className="hl">Your move.</b> <span className="muted">{text}</span></>;
   })();
@@ -489,7 +526,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     if (!myMove) return;
     switch (view.phase) {
       case Phase.PLAY:
-        if (!selected) {
+        if (!aiming) {
+          for (const m of view.modes) btn(cleanText(m.label), () => startMode(m), "", m.id);
           for (const action of view.actions) {
             if (action.type === "doc_start") btn(cleanText(action.label ?? "Doc Holyday"), () => {
               setDocMode(true);
@@ -497,25 +535,19 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
             });
             else btn(cleanText(action.label ?? action.type), () => doSend(action));
           }
-          // A Derringer in front of you (from the turn after you played it) can shoot a player at distance 1.
-          for (const card of me.equipment) {
-            if (card.kind !== C.DERRINGER || (card.turn ?? -1) >= view.turn) continue;
-            for (const p of players) {
-              if (p.seat !== mySeat && p.alive && p.distance === 1) btn(`Derringer at ${name(p.seat)}`, () => doSend({ type: "use_green", card_id: card.id, target: p.seat }));
-            }
-          }
-          btn("End turn", () => doSend({ type: "end_turn" }), "primary");
+          // While Josh McCloud holds a card he drew, or a Fame token must be placed, that comes first.
+          if (!view.actions.some((a) => a.type === "gr_josh_use" || a.type === "feat_boast_place")) btn("End turn", () => doSend({ type: "end_turn" }), "primary");
         } else if (selectedTarget === -1) {
           // On a phone, buttons for every player would cover the cards to tap for Cat Balou and the like.
-          if (!(needsExtra(selected.kind) && selectedExtra === -1) && !(compact && needsCardChoice(selected.kind))) {
-            for (const seat of view.options[selected.id] ?? []) btn(`${name(seat)}${seat === mySeat ? " (you)" : ""} · distance ${players[seat].distance}`, () => onTarget(seat));
+          if (readyToAim && !(compact && aimsAtCards)) {
+            for (const seat of targets) btn(`${name(seat)}${seat === mySeat ? " (you)" : ""} · distance ${players[seat].distance}`, () => onTarget(seat));
           }
           btn("Deselect", cancelSelection, "ghost");
         } else {
           const victim = players[selectedTarget];
-          if (victim.hand_count > 0) btn("A random card from their hand", () => doSend(playAction(selected.id, selectedTarget, RANDOM_HAND_CARD)));
+          if (victim.hand_count > 0) btn("A random card from their hand", () => sendAt(selectedTarget));
           for (const card of [...(victim.weapon ? [victim.weapon] : []), ...victim.equipment.filter((c) => !C.isGold(c.kind))]) {
-            btn(`Their ${cardName(card.kind)}`, () => doSend(playAction(selected.id, selectedTarget, card.id)), "", `tc${card.id}`);
+            btn(`Their ${cardName(card.kind)}`, () => sendAt(selectedTarget, card.id), "", `tc${card.id}`);
           }
           btn("Deselect", cancelSelection, "ghost");
         }
@@ -527,13 +559,16 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           for (const card of [...(victim.weapon ? [victim.weapon] : []), ...victim.equipment.filter((c) => !C.isGold(c.kind))]) {
             btn(`Their ${cardName(card.kind)}`, () => doSend({ type: "brawl_take", card_id: card.id }), "", `bt${card.id}`);
           }
-        } else if (view.pending.reason !== REASON_EMPORIO) {
+        } else if (view.pending.reason !== REASON_EMPORIO && view.pending.reason !== REASON_TOLL) {
           for (const card of me.equipment) {
             if (card.id in view.options) btn(`Discard the ${cardName(card.kind)}: Mancato!`, () => doSend({ type: "respond", card_id: card.id }), "", `g${card.id}`);
           }
           const giveUp = view.pending.reason === REASON_STANDOFF ? "Back down (lose 1 health)" : view.pending.reason === REASON_STAMPEDE ? "Get trampled (lose 1 health)" : "Take the hit (lose 1 health)";
           btn(giveUp, () => doSend({ type: "respond", card_id: -1 }), "danger");
         }
+        break;
+      case Phase.FLIP:
+        if (view.flip?.kind === JAIL_HEART) btn("Draw! instead", () => doSend({ type: "choose_flip", card_id: -1 }));
         break;
       case Phase.DRAW:
         for (const choice of view.draw_choices) btn(cleanText(choice.label ?? choice.type), () => doSend(choice), "", JSON.stringify(choice));
@@ -604,9 +639,12 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         phone={phone}
         callout={callouts[p.seat]}
         onTarget={onSeatTapped}
-        onTargetCard={selected && needsCardChoice(selected.kind) ? onSeatCardTapped : undefined}
+        onTargetCard={readyToAim && aimsAtCards ? onSeatCardTapped : undefined}
         onInspectCharacter={(seat) => setPop({ kind: "character", seat })}
-        onInspectCard={(card, seat) => setPop({ kind: "card", card, seat })}
+        onInspectCard={(card, seat) => {
+          if (modeWantsCard && seat === mySeat && mode?.cards.includes(card.id)) setModeCard(card.id);
+          else setPop({ kind: "card", card, seat });
+        }}
         style={style}
         hideRole={hideRole}
       />
@@ -659,7 +697,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
                 <CardFace key={c.id} card={c} width={40} className={c.id === d.chosen ? (d.good ? "draw-good" : "draw-bad") : "draw-other"} onClick={() => setPop({ kind: "card", card: c, seat: -3 })} />
               ))}
               <span>
-                <b>{d.seat === mySeat ? "You" : name(d.seat)}</b> “draw!” for {cardName(d.kind)}
+                <b>{d.seat === mySeat ? "You" : name(d.seat)}</b> “draw!” for {drawFor(d.kind)}
                 <br />
                 <b className={d.good ? "good" : "bad"}>{drawResult(d.kind, d.good)}</b>
               </span>
@@ -762,8 +800,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           <div className="hand" onClick={(e) => e.target === e.currentTarget && selected && cancelSelection()}>
             {view.hand.length === 0 ? <span className="muted empty-hand">{me.alive ? "No cards in hand." : ""}</span> : null}
             {view.hand.map((card, i) => {
-              const isSelected = selected?.id === card.id || sidPicks.includes(card.id) || docPicks.includes(card.id) || selectedExtra === card.id;
-              const playable = card.id in view.options || sidMode || (docMode && docPicks.length < 2) || (secondCardWanted && card.id !== selected?.id);
+              const isSelected = selected?.id === card.id || modeCard === card.id || sidPicks.includes(card.id) || docPicks.includes(card.id) || selectedExtra === card.id;
+              const playable = mode ? mode.cards.length > 1 && mode.cards.includes(card.id) : card.id in view.options || sidMode || (docMode && docPicks.length < 2) || (secondCardWanted && card.id !== selected?.id);
               return (
                 <CardFace
                   key={card.id}
@@ -946,8 +984,15 @@ function LogList({ lines, players, myName }: { lines: string[]; players: string[
 }
 
 /** One log line with its tag, player names in bold (you in gold) and card names marked. */
+/** What a "draw!" is for: a card, or a character's ability. */
+function drawFor(kind: string): string {
+  return kind === DRAW_DON_BELL ? "an extra turn" : kind === DRAW_JOURDONNAIS ? "Jourdonnais" : `the ${cardName(kind)}`;
+}
+
 function drawResult(kind: string, good: boolean): string {
   if (kind === C.JAIL) return good ? "Escapes!" : "Stays in Jail";
+  if (kind === DRAW_DON_BELL) return good ? "An extra turn!" : "No extra turn";
+  if (kind === DRAW_JOURDONNAIS) return good ? "Ignores the card!" : "Can't ignore it";
   if (kind === C.DYNAMITE) return good ? "No explosion" : "BOOM!";
   return good ? "The BANG! misses" : "No Heart: the Barrel fails";
 }

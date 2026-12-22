@@ -189,4 +189,4 @@ export function weaponRange(kind: string): number {
 }
 
 /** Green-bordered cards (used from the turn after they are put in play). */
-export const GREEN_KINDS = [SOMBRERO, DERRINGER, CANTEEN, TEN_GALLON_HAT, BIBLE, CONESTOGA, KNIFE, BUFFALO_RIFLE, IRON_PLATE];
+export const GREEN_KINDS = [SOMBRERO, DERRINGER, CANTEEN, TEN_GALLON_HAT, BIBLE, CONESTOGA, KNIFE, BUFFALO_RIFLE, IRON_PLATE, PONY_EXPRESS, HOWITZER, PEPPERBOX, CAN_CAN];

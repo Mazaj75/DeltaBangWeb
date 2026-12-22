@@ -52,12 +52,14 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       introSeen = true;
       setOpened(true);
     };
+    // On "click", the end of the tap: opened any earlier, the rest of the same tap would land on
+    // the name field that has just appeared, and a phone would bring up its keyboard.
     window.addEventListener("keydown", open, { once: true });
-    window.addEventListener("pointerdown", open, { once: true });
+    window.addEventListener("click", open, { once: true });
     const t = setTimeout(open, 3500);
     return () => {
       window.removeEventListener("keydown", open);
-      window.removeEventListener("pointerdown", open);
+      window.removeEventListener("click", open);
       clearTimeout(t);
     };
   }, [opened]);
@@ -82,7 +84,8 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       <div className="menu-backdrop" />
       <h1
         className="title"
-        onMouseEnter={() => {
+        onPointerEnter={(e) => {
+          if (e.pointerType !== "mouse") return; // A finger "enters" at the start of a tap.
           introSeen = true;
           setOpened(true);
         }}
@@ -213,7 +216,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
 export function SetPicker({ sets, onChange, disabled }: { sets: string[]; onChange: (sets: string[]) => void; disabled?: boolean }) {
   const toggle = (id: string) => onChange(sets.includes(id) ? sets.filter((s) => s !== id) : [...sets, id]);
   const options = [
-    { id: C.SET_DODGE_CITY, label: "Dodge City", note: "40 more cards, 10 characters, 3 or 8 players" },
+    { id: C.SET_DODGE_CITY, label: "Dodge City", note: "40 more cards, 15 characters, 3 or 8 players" },
     { id: C.SET_GOLD_RUSH, label: "Gold Rush", note: "gold nuggets and an equipment market" },
     { id: C.SET_LEGENDS, label: "Legends", note: "Feats and Fame: become a Legend" },
   ];

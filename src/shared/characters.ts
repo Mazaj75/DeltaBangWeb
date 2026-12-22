@@ -71,10 +71,10 @@ export const BASE_IDS = [
   PAUL_REGRET, PEDRO_RAMIREZ, ROSE_DOOLAN, SID_KETCHUM, SLAB_THE_KILLER, SUZY_LAFAYETTE, VULTURE_SAM, WILLY_THE_KID,
 ];
 export const GOLD_RUSH_IDS = [DON_BELL, DUTCH_WILL, JACKY_MURIETA, JOSH_MCCLOUD, MADAM_YTO, PRETTY_LUZENA, RADDIE_SNAKE, SIMEON_PICOS];
-/** The Dodge City characters whose abilities are built (the rest wait for their own buttons). */
+/** The Dodge City characters. */
 export const DODGE_CITY_PLAYABLE = [
   APACHE_KID, BELLE_STAR, BILL_NOFACE, ELENA_FUENTE, GREG_DIGGER, HERB_HUNTER, MOLLY_STARK, PIXIE_PETE,
-  SEAN_MALLORY, TEQUILA_JOE,
+  SEAN_MALLORY, TEQUILA_JOE, CHUCK_WENGAM, DOC_HOLYDAY, JOSE_DELGADO, PAT_BRENNAN, VERA_CUSTER,
 ];
 
 /** How many characters each player is offered at the start. */
@@ -90,6 +90,8 @@ export function ids(): string[] {
 
 /** The characters that can be dealt in a game with these card sets. */
 export function pool(sets: string[]): string[] {
+  // Legends is played with its own 16 characters: the base ones, with a Legend side.
+  if (sets.includes("legends")) return [...BASE_IDS];
   return Object.keys(CHARACTERS).filter(
     (id) =>
       BASE_IDS.includes(id) ||

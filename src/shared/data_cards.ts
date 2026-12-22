@@ -184,7 +184,7 @@ export const CARD_DATA: Record<string, CardInfo> = {
   },
   "pony_express": {
     "name": "Pony Express",
-    "type": "action",
+    "type": "equipment",
     "targeting": "none",
     "copies": 1,
     "text": "You can discard this card to draw 3 cards from the top of the deck."
@@ -205,7 +205,7 @@ export const CARD_DATA: Record<string, CardInfo> = {
   },
   "howitzer": {
     "name": "Howitzer",
-    "type": "action",
+    "type": "equipment",
     "targeting": "none",
     "copies": 1,
     "text": "BANG! for everyone: every other player plays a Mancato! or loses 1 health, regardless of distance. Not a BANG! card."
@@ -254,8 +254,8 @@ export const CARD_DATA: Record<string, CardInfo> = {
   },
   "pepperbox": {
     "name": "Pepperbox",
-    "type": "action",
-    "targeting": "in_range",
+    "type": "equipment",
+    "targeting": "none",
     "copies": 1,
     "text": "Discard this card to have the effect of a BANG! on a player at a reachable distance."
   },
@@ -401,8 +401,8 @@ export const CARD_DATA: Record<string, CardInfo> = {
   },
   "can_can": {
     "name": "Can Can",
-    "type": "action",
-    "targeting": "any_other",
+    "type": "equipment",
+    "targeting": "none",
     "copies": 1,
     "text": "Force any one player to discard a card (a random one from the hand, or one in front of them), regardless of distance. Green-bordered cards can be removed this way."
   },

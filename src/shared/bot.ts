@@ -6,6 +6,7 @@
 
 import * as C from "./cards";
 import * as Ch from "./characters";
+import * as F from "./feats";
 import * as R from "./roles";
 import { GameState, Phase, REASON_EMPORIO, RANDOM_HAND_CARD, type Action, type PlayerState } from "./game";
 import type { Card } from "./cards";
@@ -44,12 +45,13 @@ const KEEP_VALUE: Record<string, number> = {
 const PLAY_ORDER = [
   C.LONG_RIFLE, C.RIFLE, C.CARBINE, C.REPEATER,
   C.MUSTANG, C.SCOPE, C.BARREL, C.EMPORIO, C.JAIL,
-  C.HIDEOUT, C.BINOCULAR, C.SOMBRERO, C.DERRINGER, C.PONY_EXPRESS,
+  C.HIDEOUT, C.BINOCULAR, C.SOMBRERO, C.TEN_GALLON_HAT, C.IRON_PLATE, C.BIBLE,
+  C.PONY_EXPRESS, C.CANTEEN, C.HOWITZER, C.CONESTOGA, C.CAN_CAN, C.DERRINGER, C.KNIFE, C.PEPPERBOX, C.BUFFALO_RIFLE,
   C.WAGON, C.STAGECOACH,
   C.TONIC, C.SALOON,
   C.HEIST, C.SABOTAGE,
   C.VOLLEY, C.STAMPEDE, C.STANDOFF,
-  C.SHOT,
+  C.PUNCH, C.SHOT,
 ];
 
 /** Returns a legal action for `seat`, which must be the seat that acts next. */
@@ -103,8 +105,8 @@ function chooseDraw(state: GameState, seat: number): Action {
     case Ch.LEGEND_KIT_CARLSON:
       return { type: "legend_kit_keep" };
     case Ch.LEGEND_JESSE_JONES: {
-      const take = state.getDrawChoices(seat).find((c) => c.type === "legend_jesse_take");
-      if (take) return take;
+      const choice = state.getDrawChoices(seat)[0];
+      if (choice) return choice;
       break;
     }
   }
@@ -142,6 +144,18 @@ function choosePlay(state: GameState, seat: number): Action {
   const me = state.players[seat];
   const options = state.getOptions(seat);
 
+  // A Fame token to place after boasting: on any Feat.
+  const placing = state.getActions(seat).find((a) => a.type === "feat_boast_place");
+  if (placing) return placing;
+
+  // Green cards in front of him, and a Legend's free BANG!.
+  for (const mode of state.getModes(seat)) {
+    if (mode.id !== "legend_bang" && !mode.id.startsWith("green")) continue;
+    if (!mode.aim) return mode.action;
+    const target = pickEnemy(state, seat, mode.targets);
+    if (target !== -1) return { ...mode.action, target, target_card: mode.choice ? pickCardToTake(state, target) : RANDOM_HAND_CARD };
+  }
+
   // Chuck Wengam: losing a point to draw two is worth it while he is healthy.
   if (state.abilityOf(me) === Ch.CHUCK_WENGAM && me.hp >= 3) return { type: "chuck_draw" };
   // Sid Ketchum: trade two weak cards for a point of health.
@@ -161,7 +175,22 @@ function choosePlay(state: GameState, seat: number): Action {
       return { type: "play", card_id: card.id, target, target_card: pickCardToTake(state, target) };
     }
   }
-  return { type: "end_turn" };
+  return chooseFeat(state, seat) ?? { type: "end_turn" };
+}
+
+/** Feats a bot does whenever it can: they cost nothing, or little. */
+const EASY_FEATS = [F.WILHELM, F.OLD_WEST_GANG, F.QUICK_DEATH, F.THREE_FIFTEEN];
+
+/** Legends, at the end of the turn: perform or claim an easy Feat, otherwise boast. */
+function chooseFeat(state: GameState, seat: number): Action | null {
+  if (!state.legendsOn) return null;
+  const feats = state.getActions(seat).filter((a) => a.type.startsWith("feat_"));
+  const claims = feats.filter((a) => a.type === "feat_claim" && EASY_FEATS.includes(String(a.feat)));
+  if (claims.length > 0) {
+    const enemy = pickEnemy(state, seat, claims.map((a) => Number(a.target ?? -1)).filter((t) => t !== -1));
+    return claims.find((a) => Number(a.target ?? -1) === enemy) ?? null;
+  }
+  return feats.find((a) => a.type === "feat_perform" && EASY_FEATS.includes(String(a.feat))) ?? feats.find((a) => a.type === "feat_boast") ?? null;
 }
 
 function worthPlaying(state: GameState, seat: number, kind: string): boolean {
