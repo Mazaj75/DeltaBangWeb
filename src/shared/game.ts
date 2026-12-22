@@ -159,6 +159,8 @@ export interface View {
   can_shoot: boolean;
   to_discard: number;
   options: Record<number, number[]>;
+  /** Why each of your other cards can't be used right now, as { card_id: reason }. */
+  blocked: Record<number, string>;
   actions: Action[];
   offers: string[];
   choosing: number[];
@@ -600,9 +602,26 @@ export class GameState {
       return `You already have a ${C.displayName(kind)} in play.`;
     }
     if (C.targetingOf(kind) !== "none" && this.getValidTargets(seat, kind, str(card.suit)).length === 0) {
+      if (kind === C.JAIL) return "There is nobody to put in Jail: it can't be played on the Sheriff or on someone already in Jail.";
+      if (kind === C.SHOT) return "Nobody is within your range.";
       return "There is nobody you can use that on.";
     }
     return "";
+  }
+
+  /** Why the cards in a seat's hand that getOptions leaves out can't be used right now. */
+  getBlocked(seat: number): Record<number, string> {
+    const p = this.players[seat];
+    const reasons: Record<number, string> = {};
+    if (!p.alive || this.phase === Phase.GAME_OVER || this.phase === Phase.CHOOSE_CHARACTER) return reasons;
+    const options = this.getOptions(seat);
+    for (const card of p.hand) {
+      if (card.id in options) continue;
+      if (seat !== this.getActorSeat()) reasons[card.id] = "It is not your turn.";
+      else if (this.phase === Phase.PLAY) reasons[card.id] = this.cardBlocker(seat, card);
+      else if (this.phase === Phase.RESPOND && this.pending.needs) reasons[card.id] = `You need a ${C.displayName(this.pending.needs)} to answer.`;
+    }
+    return reasons;
   }
 
   /** Whether a card makes you discard a second card as well. */
@@ -885,6 +904,7 @@ export class GameState {
       can_shoot: valid ? this.canShootAgain(seat) : false,
       to_discard: this.phase === Phase.DISCARD ? this.cardsToDiscard() : 0,
       options: valid ? this.getOptions(seat) : {},
+      blocked: valid ? this.getBlocked(seat) : {},
       actions: valid ? this.getActions(seat) : [],
       offers: myOffers,
       choosing,

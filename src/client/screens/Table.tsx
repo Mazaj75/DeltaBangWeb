@@ -889,6 +889,7 @@ function CardPopup({ card, seat, view, onClose }: { card: Card; seat: number; vi
         <div>
           <span className="badge" style={{ background: badge.color }}>{badge.text}</span>
           <p className="large pre">{text}</p>
+          {seat === -4 && view.blocked[card.id] ? <p className="why-not">You can't play it now: {view.blocked[card.id]}</p> : null}
           <p className="muted">{owner}</p>
         </div>
       </div>

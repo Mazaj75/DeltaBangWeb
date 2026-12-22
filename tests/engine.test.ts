@@ -1641,3 +1641,17 @@ test("every character's card text matches its description", () => {
   for (const [id, printed] of Object.entries(CHARACTER_TEXTS)) expect(plain(printed.text), id).toBe(Ch.cardText(id));
   expect(Object.keys(CHARACTER_TEXTS).length + 10).toBe(Ch.ids().length + Ch.legendIds().length);
 });
+
+test("the game says why a card can't be played", () => {
+  const s = rig(FOUR, [Ch.PAUL_REGRET]);
+  s.players[0].hp = 1;
+  const beer = give(s, 0, C.TONIC);
+  expect(s.getView(0).blocked[beer]).toBeUndefined();
+  s.players[2].alive = false;
+  s.players[3].alive = false;
+  expect(s.getView(0).blocked[beer]).toContain("only two players left");
+  expect(beer in s.getView(0).options).toBe(false);
+  const other = give(s, 1, C.SHOT);
+  expect(s.getView(1).blocked[other]).toBe("It is not your turn.");
+  expect(Object.keys(s.getView(1).blocked)).not.toContain(String(beer));
+});

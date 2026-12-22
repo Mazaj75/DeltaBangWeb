@@ -1816,3 +1816,8 @@ input:focus {
   -webkit-touch-callout: none;
   user-select: none;
 }
+
+.why-not {
+  color: #f08a70;
+  font-size: 17px;
+}
