@@ -187,3 +187,42 @@ test("a lost connection comes back to the same seat with its key, and the old on
   expect((await back.waitFor("view")).view.my_seat).toBe(seat);
   back.send({ t: "leave" });
 }, 20000);
+
+test("chat reaches everyone at the table, as written, and is there for whoever comes later", async () => {
+  const host = new Client();
+  await host.open();
+  host.send({ t: "create", name: "Jakub", key: "chat-host" });
+  const code = (await host.waitFor("lobby")).lobby.code;
+  const guest = new Client();
+  await guest.open();
+  guest.send({ t: "join", code, name: "Mathew", key: "chat-guest" });
+  await guest.waitFor("lobby");
+  host.send({ t: "chat", text: "  ty vole, <b>shit</b> 🤠  " });
+  const heard = await guest.waitFor("chat", (m) => !m.all);
+  expect(heard.lines).toEqual([{ n: 1, name: "Jakub", text: "ty vole, <b>shit</b> 🤠" }]);
+  await host.waitFor("chat", (m) => !m.all);
+  host.send({ t: "chat", text: "   " });
+  host.send({ t: "chat" });
+  host.send({ t: "chat", text: "x".repeat(900) });
+  expect((await guest.waitFor("chat", (m) => m.lines[0]?.n === 2)).lines[0].text).toHaveLength(500);
+
+  host.send({ t: "start" });
+  await guest.waitFor("view");
+  guest.send({ t: "chat", text: "in the game" });
+  await host.waitFor("chat", (m) => m.lines[0]?.text === "in the game");
+  // Coming back brings the whole conversation.
+  guest.ws.terminate();
+  const back = new Client();
+  await back.open();
+  back.send({ t: "join", code, name: "Mathew", key: "chat-guest" });
+  expect((await back.waitFor("chat", (m) => !!m.all)).lines.map((l) => l.n)).toEqual([1, 2, 3]);
+
+  // At another table nobody hears it.
+  const other = new Client();
+  await other.open();
+  other.send({ t: "create", name: "Else" });
+  expect((await other.waitFor("chat")).lines).toEqual([]);
+  host.send({ t: "leave" });
+  back.send({ t: "leave" });
+  other.send({ t: "leave" });
+}, 20000);

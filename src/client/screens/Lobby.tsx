@@ -1,7 +1,7 @@
 // The waiting room: the table itself. People sit down around the felt as they join, the invite
 // lies in the middle, and beside it the host picks the expansions and how many play.
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import qrcode from "qrcode-generator";
 import type { LobbyInfo } from "../../shared/room";
 import { GameState } from "../../shared/game";
@@ -9,7 +9,8 @@ import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { SeatPicker, SetPicker } from "./Menu";
 
-export function Lobby({ lobby, onSettings, onStart, onLeave, error }: {
+export function Lobby({ lobby, chat, onSettings, onStart, onLeave, error }: {
+  chat: ReactNode;
   lobby: LobbyInfo;
   onSettings: (seats: number, sets: string[]) => void;
   onStart: () => void;
@@ -46,6 +47,7 @@ export function Lobby({ lobby, onSettings, onStart, onLeave, error }: {
       <div className="menu-backdrop" />
       <header className="lobby-bar">
         <h1 className="title small">DELTA BANG</h1>
+        {chat}
         <button className="btn ghost" onClick={() => setRules(true)}>How to play</button>
         <button className="btn ghost" onClick={onLeave}>Leave</button>
       </header>

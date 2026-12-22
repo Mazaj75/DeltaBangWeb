@@ -26,27 +26,15 @@ const CARD_FILTERS = setsWith((set) => [...CARD_SETS, ...EVENT_SETS].some((s) =>
 type List = "cards" | "characters";
 
 export function Rules() {
-  // The cards and the characters are two lists, each with a filter of its own.
+  // Two tabs, the cards and the characters, each with a filter of its own.
   const [filter, setFilter] = useState("");
   const [who, setWho] = useState("");
-  const lists = { cards: useRef<HTMLDivElement>(null), characters: useRef<HTMLDivElement>(null) };
+  const [list, setList] = useState<List>("cards");
+  const listTop = useRef<HTMLDivElement>(null);
   const only = (sets: { id: string; label: string }[], pick = filter) => sets.filter((s) => !pick || s.id === pick);
   // To the top of a list: after a new choice, what was on the screen may be gone.
-  const show = (list: List) => requestAnimationFrame(() => lists[list].current?.scrollIntoView({ block: "start" }));
-  const bar = (list: List, sets: { id: string; label: string }[], picked: string, pick: (id: string) => void) => (
-    <div className="rules-filter">
-      <div className="rules-lists">
-        {(["cards", "characters"] as const).map((l) => (
-          <button key={l} className={l === list ? "active" : ""} aria-current={l === list} onClick={() => show(l)}>{l === "cards" ? "Cards" : "Characters"}</button>
-        ))}
-      </div>
-      <div className="rules-sets" role="group" aria-label={`Show the ${list} of`}>
-        {[{ id: "", label: "All" }, ...sets].map((o) => (
-          <button key={o.id} className={picked === o.id ? "active" : ""} aria-pressed={picked === o.id} onClick={() => { pick(o.id); show(list); }}>{o.label}</button>
-        ))}
-      </div>
-    </div>
-  );
+  const toTop = () => requestAnimationFrame(() => listTop.current?.scrollIntoView({ block: "start" }));
+  const [sets, picked, pick] = list === "cards" ? ([CARD_FILTERS, filter, setFilter] as const) : ([CHARACTER_SETS, who, setWho] as const);
   return (
     <div className="rules">
       <Section title="How to win" intro="Everyone gets a secret role. Only the Sheriff's is shown to all.">
@@ -111,8 +99,22 @@ export function Rules() {
         </ul>
       </Section>
 
-      <div className="rules-list" ref={lists.cards}>
-      {bar("cards", CARD_FILTERS, filter, setFilter)}
+      <div className="rules-list" ref={listTop}>
+      <div className="rules-filter">
+        <div className="rules-lists">
+          {(["cards", "characters"] as const).map((l) => (
+            <button key={l} className={l === list ? "active" : ""} aria-pressed={l === list} onClick={() => { setList(l); toTop(); }}>{l === "cards" ? "Cards" : "Characters"}</button>
+          ))}
+        </div>
+        <div key={list} className="rules-sets" role="group" aria-label={`Show the ${list} of`}>
+          {[{ id: "", label: "All" }, ...sets].map((o) => (
+            <button key={o.id} className={picked === o.id ? "active" : ""} aria-pressed={picked === o.id} onClick={() => { pick(o.id); toTop(); }}>{o.label}</button>
+          ))}
+        </div>
+      </div>
+
+      {list === "cards" ? (
+      <>
 
       {only(CARD_SETS).length > 0 ? (
       <Section title="Cards" intro="Brown cards are played once. Blue cards stay in front of you. Weapons replace your last one. Green cards can be used from your next turn. Orange cards are blue cards that run on Loads.">
@@ -196,10 +198,8 @@ export function Rules() {
       </Section>
       ) : null}
 
-      </div>
-
-      <div className="rules-list" ref={lists.characters}>
-      {bar("characters", CHARACTER_SETS, who, setWho)}
+      </>
+      ) : (
       <Section title="Characters" intro="Each player picks one of two. It sets your health and gives one ability that is always on.">
         {only(CHARACTER_SETS, who).map((set) => (
           <div key={set.id}>
@@ -217,6 +217,7 @@ export function Rules() {
           </div>
         ))}
       </Section>
+      )}
       </div>
     </div>
   );

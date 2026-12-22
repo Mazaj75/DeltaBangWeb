@@ -56,8 +56,10 @@ const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRIN
 const fitsWith = (kind: string, card: Card) => kind !== C.AIM || card.kind === C.SHOT;
 const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW, C.SWITCH].includes(kind);
 
-export function Table({ view, send, onLeave, onAgain, error, tableCode, online }: {
+export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, online }: {
   view: View;
+  /** The chat button, at an online table. */
+  chat: React.ReactNode;
   send: (action: Action) => void;
   onLeave: () => void;
   /** The host of an online table, after a game: back to the lobby with everyone. */
@@ -787,6 +789,7 @@ export function Table({ view, send, onLeave, onAgain, error, tableCode, online }
         ))}
         <span className="spacer" />
         {online && tableCode ? <span className="code-chip" title="Table code">Table {tableCode}</span> : null}
+        {chat}
         {compact ? <button className="btn ghost small" onClick={() => setPop({ kind: "log" })}>Log</button> : null}
         <button className="btn ghost small" onClick={() => setPop({ kind: "rules" })}>Rules</button>
         <button className="btn ghost small" onClick={() => setHideRole((h) => !h)} title="Hide your role from people looking at your screen">{hideRole ? (size.w < 640 ? "Role" : "Show role") : size.w < 640 ? "Hide" : "Hide role"}</button>

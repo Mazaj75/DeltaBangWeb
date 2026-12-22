@@ -629,14 +629,6 @@ input:focus {
 .menu.intro .rejoin-bar {
   visibility: hidden;
 }
-@media (max-width: 480px) {
-  .deal-row .btn {
-    flex: 1;
-  }
-  .deal-row .btn.big {
-    flex-basis: 100%;
-  }
-}
 
 /* ------------------------------------------------------------------- lobby */
 
@@ -1712,6 +1704,17 @@ input:focus {
   gap: 10px;
   justify-content: space-between;
 }
+.deal-row .btn {
+  width: 31%;
+  min-height: 46px;
+  padding: 8px 6px;
+  font-size: 17px;
+}
+@media (max-width: 480px) {
+  .deal-row .btn {
+    width: 100%;
+  }
+}
 
 .test-field {
   margin: 14px 0 0;
@@ -2338,4 +2341,128 @@ input:focus {
   color: var(--highlight);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
   white-space: nowrap;
+}
+
+/* -------------------------------------------------------------------- chat */
+
+.chat-button.unread {
+  border-color: var(--highlight);
+  color: var(--highlight);
+}
+.chat-count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--highlight);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: center;
+  text-shadow: none;
+}
+.chat-panel {
+  position: fixed;
+  z-index: 45; /* above the table, below the pop-ups */
+  /* Over the gossip on the right: the table, the hand and the buttons stay free. */
+  top: 50px;
+  right: 6px;
+  width: 288px;
+  height: min(420px, calc(100dvh - 300px));
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid #6a4c33;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+}
+.chat-panel header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid #5a4330;
+}
+.chat-panel h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.chat-lines {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+  user-select: text;
+}
+.chat-lines p {
+  margin: 0 0 7px;
+  overflow-wrap: anywhere;
+}
+.chat-lines b,
+.chat-preview b {
+  color: var(--muted);
+  margin-right: 4px;
+}
+.chat-lines .mine b {
+  color: var(--highlight);
+}
+.chat-lines .chat-empty {
+  color: var(--muted);
+}
+.chat-panel form {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid #5a4330;
+}
+.chat-panel input {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px; /* smaller makes iPhones zoom in */
+}
+.chat-preview {
+  position: fixed;
+  z-index: 45;
+  top: 56px;
+  right: 12px;
+  max-width: min(340px, calc(100vw - 24px));
+  padding: 8px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--highlight);
+  border-radius: 6px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+  pointer-events: none; /* never in the way of a tap */
+}
+/* In the lobby the start button is on the right. */
+body:has(.lobby) .chat-panel {
+  top: auto;
+  bottom: 12px;
+  left: 12px;
+  right: auto;
+  width: 320px;
+}
+@media (max-width: 699px) {
+  /* At the top: the phone's keyboard covers the bottom. */
+  .chat-panel,
+  body:has(.lobby) .chat-panel {
+    top: 80px;
+    bottom: auto;
+    height: min(320px, 42dvh);
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
+}
+@media (max-width: 480px) {
+  /* Room for all the buttons; the note on the table says where you are. */
+  .lobby-bar {
+    justify-content: flex-end;
+  }
+  .lobby-bar .title {
+    display: none;
+  }
 }

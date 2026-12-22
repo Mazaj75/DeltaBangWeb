@@ -74,10 +74,22 @@ export interface LobbyInfo {
   in_game: boolean;
 }
 
+/** What someone said at the table. `n` counts up, so a page knows which lines are new to it. */
+export interface ChatLine {
+  n: number;
+  name: string;
+  text: string;
+}
+/** Only to keep a table small enough to save; what people write is up to them. */
+export const MAX_CHAT_LENGTH = 500;
+const CHAT_KEPT = 100;
+
 /** Messages a room sends to one member. */
 export type ServerMessage =
   | { t: "lobby"; lobby: LobbyInfo }
   | { t: "started" }
+  /** New lines, or everything so far (`all`) for someone who has just sat down. */
+  | { t: "chat"; lines: ChatLine[]; all?: boolean }
   | { t: "view"; view: View }
   | { t: "error"; message: string }
   | { t: "closed"; reason: string };
@@ -91,6 +103,7 @@ export type ClientMessage =
   | { t: "action"; action: Action }
   /** After a game: back to the lobby with everyone, for another one. */
   | { t: "again" }
+  | { t: "chat"; text: string }
   | { t: "leave" };
 
 export interface Timers {
@@ -125,6 +138,7 @@ export class Room {
   state: GameState | null = null;
   /** seat -> member id; "" means the seat is played by a bot. */
   seatOwners: string[] = [];
+  chat: ChatLine[] = [];
   /** A seat being auto-played because its human went quiet. */
   autopilotSeat = -1;
   /** Seats whose human left mid-game, by lower-case name, so they can rejoin. */
@@ -184,6 +198,7 @@ export class Room {
     if (!this.hostId) this.hostId = memberId;
     this.wake();
     this.broadcastLobby();
+    this.sendChat(memberId);
     return "";
   }
 
@@ -252,6 +267,21 @@ export class Room {
     return "";
   }
 
+  /** A member says something to everyone at the table. */
+  say(memberId: string, text: string): void {
+    const member = this.members.find((m) => m.id === memberId);
+    const said = Array.from(String(text ?? "").trim()).slice(0, MAX_CHAT_LENGTH).join("");
+    if (!member || !said) return;
+    const line = { n: (this.chat.at(-1)?.n ?? 0) + 1, name: member.name, text: said };
+    this.chat = [...this.chat, line].slice(-CHAT_KEPT);
+    for (const m of this.members) if (m.connected) this.deliver(m.id, { t: "chat", lines: [line] });
+    this.onChange();
+  }
+
+  private sendChat(memberId: string): void {
+    this.deliver(memberId, { t: "chat", lines: this.chat, all: true });
+  }
+
   /** A member sends a move. */
   act(memberId: string, action: Action): void {
     if (!this.state) return;
@@ -288,6 +318,7 @@ export class Room {
     this.wake();
     if (this.state) this.deliver(memberId, { t: "started" });
     this.broadcastLobby();
+    this.sendChat(memberId);
     this.publish();
     return true;
   }
@@ -313,8 +344,8 @@ export class Room {
 
   /** The table as text, to be put back together by `restore`. */
   save(): string {
-    const { members, hostId, settings, seatOwners, autopilotSeat, pacedLog } = this;
-    return JSON.stringify({ members, hostId, settings, seatOwners, autopilotSeat, pacedLog, leftSeats: [...this.leftSeats], state: this.state?.save() ?? null });
+    const { members, hostId, settings, seatOwners, autopilotSeat, pacedLog, chat } = this;
+    return JSON.stringify({ members, hostId, settings, seatOwners, autopilotSeat, pacedLog, chat, leftSeats: [...this.leftSeats], state: this.state?.save() ?? null });
   }
 
   /** Continues a saved table. `isHere` tells which members still have a connection. */
@@ -403,6 +434,7 @@ export class Room {
     state.addLog(`${state.players[seat].name} is back at the table.`);
     this.deliver(memberId, { t: "started" });
     this.broadcastLobby();
+    this.sendChat(memberId);
     this.publish();
     return "";
   }

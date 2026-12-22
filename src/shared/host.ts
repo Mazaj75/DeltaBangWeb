@@ -75,6 +75,9 @@ export class TableHost {
       case "again":
         error = room.again(id);
         break;
+      case "chat":
+        room.say(id, msg.text);
+        break;
       case "action":
         if (msg.action && typeof msg.action === "object") room.act(id, msg.action);
         break;

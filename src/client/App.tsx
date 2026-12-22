@@ -1,9 +1,10 @@
 // The page: menu, lobby or table, and the connection behind them.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Chat } from "./components/Chat";
 import { CardZoom } from "./components/CardZoom";
 import type { View } from "../shared/game";
-import type { LobbyInfo, ServerMessage } from "../shared/room";
+import type { ChatLine, LobbyInfo, ServerMessage } from "../shared/room";
 import { OfflineConn, OnlineConn, type Conn, type Seat } from "./conn";
 import { Lobby } from "./screens/Lobby";
 import { Menu, type OfflineSettings } from "./screens/Menu";
@@ -75,6 +76,10 @@ export function App() {
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const conn = useRef<Conn | null>(null);
+  const [chat, setChat] = useState<ChatLine[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  /** The newest line they have seen. */
+  const [chatSeen, setChatSeen] = useState(0);
   const [last, setLast] = useState<Seat | null>(() => (loadActive() ? null : loadLast()));
   const [linkUp, setLinkUp] = useState(true);
   /** The table of the invite link this page was opened with, until they have been there. */
@@ -91,11 +96,18 @@ export function App() {
     }
   };
 
+  const clearChat = () => {
+    setChat([]);
+    setChatOpen(false);
+    setChatSeen(0);
+  };
+
   const reset = useCallback(() => {
     conn.current = null;
     setLobby(null);
     setView(null);
     setScreen("menu");
+    clearChat();
   }, []);
 
   const onMessage = useCallback(
@@ -123,6 +135,9 @@ export function App() {
           setView(msg.view);
           setScreen("table");
           break;
+        case "chat":
+          setChat((c) => (msg.all ? msg.lines : [...c, ...msg.lines]));
+          break;
         case "error":
           setError({ message: msg.message, key: Date.now() });
           setLobbyError(msg.message);
@@ -131,6 +146,7 @@ export function App() {
           saveActive(null);
           conn.current = null;
           setLinkUp(true);
+          clearChat();
           setLobby(null);
           setView(null);
           setScreen("menu");
@@ -220,6 +236,18 @@ export function App() {
     setStatus(null);
   };
 
+  const chatBox = atTable ? (
+    <Chat
+      lines={chat}
+      me={lobby.members.find((m) => m.id === lobby.you)?.name ?? ""}
+      open={chatOpen}
+      setOpen={setChatOpen}
+      seen={chatSeen}
+      onSeen={setChatSeen}
+      onSay={(text) => conn.current?.send({ t: "chat", text })}
+    />
+  ) : null;
+
   return (
     <>
       <CardZoom />
@@ -245,6 +273,7 @@ export function App() {
       {screen === "lobby" && lobby ? (
         <Lobby
           lobby={lobby}
+          chat={chatBox}
           error={lobbyError}
           onSettings={(seats, sets) => conn.current?.send({ t: "settings", seats, sets })}
           onStart={() => conn.current?.send({ t: "start" })}
@@ -254,6 +283,7 @@ export function App() {
       {screen === "table" && view ? (
         <Table
           view={view}
+          chat={chatBox}
           send={(action) => conn.current?.send({ t: "action", action })}
           onLeave={leave}
           error={error}
