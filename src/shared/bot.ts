@@ -63,6 +63,8 @@ export function chooseAction(state: GameState, seat: number): Action {
       return choosePlay(state, seat);
     case Phase.DRAW:
       return chooseDraw(state, seat);
+    case Phase.FLIP:
+      return { type: "choose_flip", card_id: state.bestFlip() };
   }
   return { type: "end_turn" };
 }

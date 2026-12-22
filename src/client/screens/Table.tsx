@@ -26,6 +26,8 @@ interface Status {
   mood: Mood;
   cards?: Card[];
   playable?: boolean;
+  /** The action that takes one of `cards` (General Store by default). */
+  take?: string;
 }
 
 type Pop =
@@ -261,9 +263,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       const targets = view.options[card.id];
       if (targets.length === 0) {
         doSend({ type: "play", card_id: card.id });
-      } else if (targets.length === 1 && !needsCardChoice(card.kind)) {
-        doSend({ type: "play", card_id: card.id, target: targets[0] });
       } else {
+        // Even with one possible target, wait for a tap on it: the card may be a misclick.
         setSelected(card);
         setSelectedTarget(-1);
         setSelectedExtra(-1);
@@ -318,6 +319,13 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       case Phase.DRAW:
         if (myMove) return make("Draw your cards", "Pick how you draw.", "you");
         return make(`${name(view.current_seat)} is drawing`, "", "neutral");
+      case Phase.FLIP: {
+        const { seat, kind, cards } = view.flip!;
+        const why = kind === C.JAIL ? "a Heart escapes from Jail" : kind === C.DYNAMITE ? "Spades 2 to 9 explode" : "a Heart makes the BANG! miss";
+        return seat === mySeat
+          ? { head: `Draw! for the ${cardName(kind)}`, body: `Choose a card: ${why}.`, mood: "you", cards, playable: true, take: "choose_flip" }
+          : { head: `Draw! for the ${cardName(kind)}`, body: `${name(seat)} is choosing a card.`, mood: "neutral", cards };
+      }
       case Phase.RESPOND:
         return respondStatus();
       case Phase.DISCARD:
@@ -395,7 +403,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
       return <span className="muted">Waiting for {name(view.actor_seat)}…</span>;
     }
     let text = "Tap a glowing card.";
-    if (view.phase === Phase.DISCARD) text = "Tap a card to discard it.";
+    if (view.phase === Phase.FLIP) text = "Choose one of the flipped cards.";
+    else if (view.phase === Phase.DISCARD) text = "Tap a card to discard it.";
     else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
     else if (docMode) text = docPicks.length < 2 ? "Tap two cards to discard." : "Pick who to shoot.";
     else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? "Tap a glowing seat." : "Choose which card to take.";
@@ -525,6 +534,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         return view.offers.length ? <b className="hl">Choose your character</b> : <><b>{view.choosing.length}</b> still choosing</>;
       case Phase.DRAW:
         return view.current_seat === mySeat ? <b className="hl">You draw</b> : <><b>{who(view.current_seat)}</b> is drawing</>;
+      case Phase.FLIP:
+        return view.actor_seat === mySeat ? <b className="hl">You draw!</b> : <><b>{who(view.actor_seat)}</b> draws!</>;
       case Phase.RESPOND:
         return view.actor_seat === mySeat ? <b className="hl">You must answer</b> : <><b>{who(view.actor_seat)}</b> must answer</>;
       case Phase.DISCARD:
@@ -587,7 +598,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   const middleTop = players.length % 2 === 0 ? 124 : 6;
   const middleRoom = area.h - middleTop - 106;
   const middleNeeds =
-    92 + 76 + (view.pending.reason === REASON_EMPORIO ? 112 : 0) + (view.gold_rush ? 62 : 0) + (view.legends_on ? 30 : 0) + 3 * 8;
+    92 + 76 + (view.pending.reason === REASON_EMPORIO || view.phase === Phase.FLIP ? 112 : 0) + (view.gold_rush ? 62 : 0) + (view.legends_on ? 30 : 0) + 3 * 8;
   const showFeed = !compact && middleRoom - middleNeeds >= 88;
   const handCount = view.hand.length;
   const showIdentity = !compact || (size.h >= 600 && size.w >= 640);
@@ -614,7 +625,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         {status.cards?.length ? (
           <div className="store">
             {status.cards.map((card) => (
-              <CardFace key={card.id} card={card} width={compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => doSend({ type: "take_revealed", card_id: card.id }) : undefined} />
+              <CardFace key={card.id} card={card} width={compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => doSend({ type: status.take ?? "take_revealed", card_id: card.id }) : undefined} />
             ))}
           </div>
         ) : null}

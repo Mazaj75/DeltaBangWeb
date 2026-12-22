@@ -28,6 +28,7 @@ export const Phase = {
   DISCARD: "discard", // The current player must discard down to their health.
   GAME_OVER: "game_over",
   DRAW: "draw", // A character chooses how to draw.
+  FLIP: "flip", // A person who flips several cards for a "draw!" (Lucky Duke) picks the one that counts.
   CHOOSE_CHARACTER: "choose_character", // Before the first turn: each player picks one of two characters.
 } as const;
 export type Phase = (typeof Phase)[keyof typeof Phase];
@@ -131,6 +132,13 @@ export interface DrawShown {
   good: boolean;
 }
 
+/** Flipped cards waiting for someone to choose the one that counts. */
+export interface FlipShown {
+  seat: number;
+  kind: string;
+  cards: Card[];
+}
+
 export interface View {
   my_seat: number;
   hand: Card[];
@@ -165,6 +173,8 @@ export interface View {
   log_total: number;
   /** The "draw!"s made by the latest action, to show on the table. */
   draws: DrawShown[];
+  /** In Phase.FLIP: the cards to choose from. Everyone sees them. */
+  flip: FlipShown | null;
 }
 
 function num(a: Action, key: string, fallback: number): number {
@@ -209,6 +219,20 @@ function sidKeep(kind: string): number {
   return kind === C.DODGE ? 3 : kind === C.SHOT ? 2 : 1;
 }
 
+/** Copies plain data and class instances (players, the random generator) all the way down. */
+function deepCopy<T>(x: T): T {
+  if (x === null || typeof x !== "object") return x;
+  if (Array.isArray(x)) return x.map(deepCopy) as T;
+  const out = Object.create(Object.getPrototypeOf(x));
+  for (const key of Object.keys(x)) out[key] = deepCopy((x as Record<string, unknown>)[key]);
+  return out;
+}
+
+/** Thrown inside an action when a person has to choose between flipped cards. */
+class FlipChoice {
+  constructor(readonly flip: FlipShown) {}
+}
+
 const clone = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 
 export class GameState {
@@ -228,6 +252,12 @@ export class GameState {
   /** The request currently waiting for an answer (empty when none). */
   pending: Pending = {};
   draws: DrawShown[] = [];
+  /** Seats played by people: they choose between flipped cards themselves (see applyAction). */
+  humanSeats: number[] = [];
+  flipWaiting: FlipShown | null = null;
+  private flipPaused: { before: Record<string, unknown>; seat: number; action: Action; logTotal: number } | null = null;
+  private flipAnswers: { id: number; news: string[] }[] = [];
+  private flipNext = 0;
   /** Seats still to answer a Gatling, Indiani!, General Store or Brawl after the current one. */
   pendingQueue: number[] = [];
   logLines: string[] = [];
@@ -404,6 +434,7 @@ export class GameState {
   getActorSeat(): number {
     if (this.phase === Phase.RESPOND) return Number(this.pending.responder);
     if (this.phase === Phase.GAME_OVER || this.phase === Phase.CHOOSE_CHARACTER) return -1;
+    if (this.phase === Phase.FLIP) return this.flipWaiting!.seat;
     return this.currentSeat;
   }
 
@@ -590,6 +621,7 @@ export class GameState {
 
   /** Cards the given seat can use right now, as { card_id: [target seats] }. */
   getOptions(seat: number): Record<number, number[]> {
+    if (this.phase === Phase.FLIP) return {};
     const options: Record<number, number[]> = {};
     if (seat !== this.getActorSeat()) return options;
     const p = this.players[seat];
@@ -631,6 +663,7 @@ export class GameState {
   }
 
   canSidHeal(seat: number): boolean {
+    if (this.phase === Phase.FLIP) return false;
     if (!this.isValidSeat(seat) || this.phase === Phase.GAME_OVER || this.phase === Phase.CHOOSE_CHARACTER) return false;
     const p = this.players[seat];
     return (
@@ -643,6 +676,7 @@ export class GameState {
 
   /** The active abilities and cards the current player can use right now, as actions with a "label". */
   getActions(seat: number): Action[] {
+    if (this.phase === Phase.FLIP) return [];
     const actions: Action[] = [];
     if (this.phase !== Phase.PLAY || seat !== this.currentSeat || !this.isValidSeat(seat)) return actions;
     const p = this.players[seat];
@@ -863,6 +897,7 @@ export class GameState {
       log: this.logLines.slice(Math.max(this.logLines.length - VIEW_LOG_LINES, 0)),
       log_total: this.logTotal,
       draws: clone(this.draws),
+      flip: clone(this.flipWaiting),
     };
   }
 
@@ -870,7 +905,56 @@ export class GameState {
   // Actions
   // ===========================================================================
 
+  /**
+   * Plays one action. A "draw!" can come up in the middle of one (a Barrel, or Jail and
+   * Dynamite as a turn starts). When a person may choose between the flipped cards, the game
+   * stops there in Phase.FLIP; their "choose_flip" goes back to the state before the action
+   * and plays it again with that choice. The random generator is part of the state, so
+   * everything up to the choice comes out the same.
+   */
   applyAction(seat: number, action: Action): string {
+    if (this.phase === Phase.FLIP) return this.chooseFlip(seat, action);
+    if (!this.humanSeats.some((s) => this.players[s]?.alive && this.flipCount(this.players[s]) > 1)) {
+      return this.applyActionNow(seat, action);
+    }
+    this.flipAnswers = [];
+    return this.applyWithFlips(this.snapshot(), seat, action);
+  }
+
+  private applyWithFlips(before: Record<string, unknown>, seat: number, action: Action): string {
+    this.flipNext = 0;
+    try {
+      return this.applyActionNow(seat, action);
+    } catch (stop) {
+      if (!(stop instanceof FlipChoice)) throw stop;
+      this.flipWaiting = stop.flip;
+      this.flipPaused = { before, seat, action: clone(action), logTotal: this.logTotal };
+      this.phase = Phase.FLIP;
+      return "";
+    }
+  }
+
+  private chooseFlip(seat: number, action: Action): string {
+    const paused = this.flipPaused!;
+    if (seat !== this.flipWaiting!.seat) return "It is not your move.";
+    const id = num(action, "card_id", -1);
+    if (str(action?.type) !== "choose_flip" || !this.flipWaiting!.cards.some((c) => c.id === id)) return "Choose one of the flipped cards.";
+    // Lines added while waiting (someone left, say) are not part of the action: keep them.
+    const news = this.logTotal > paused.logTotal ? this.logLines.slice(paused.logTotal - this.logTotal) : [];
+    this.flipAnswers.push({ id, news });
+    this.flipWaiting = null;
+    this.flipPaused = null;
+    Object.assign(this, deepCopy(paused.before));
+    return this.applyWithFlips(paused.before, paused.seat, paused.action);
+  }
+
+  /** The whole game except the bookkeeping of a waiting choice. */
+  private snapshot(): Record<string, unknown> {
+    const { humanSeats: _h, flipWaiting: _w, flipPaused: _p, flipAnswers: _a, flipNext: _n, ...game } = this as unknown as Record<string, unknown>;
+    return deepCopy(game);
+  }
+
+  private applyActionNow(seat: number, action: Action): string {
     if (this.phase === Phase.GAME_OVER) return "The game is over.";
     this.draws = [];
     if (!action || typeof action !== "object") return "Unknown action.";
@@ -1790,12 +1874,11 @@ export class GameState {
     return saved;
   }
 
-  /** Flips a card for a judgment: Lucky Duke flips two and keeps the better one.
-   *  Every flipped card goes to the discard pile. Returns null if the deck is empty. */
+  /** Flips a card for a judgment: Lucky Duke flips two and chooses one
+   *  (bots take the better one). Every flipped card goes to the discard pile. Returns null if the deck is empty. */
   judge(p: PlayerState, kind: string): Card | null {
     const flips: Card[] = [];
-    let flipsNeeded = this.abilityOf(p) === Ch.LUCKY_DUKE || this.abilityOf(p) === Ch.LEGEND_LUCKY_DUKE ? 2 : 1;
-    if (p.hasEquipment(C.GR_HORSESHOE)) flipsNeeded += 1;
+    const flipsNeeded = this.flipCount(p);
     for (let i = 0; i < flipsNeeded; i++) {
       const card = this.flip();
       if (card) flips.push(card);
@@ -1807,6 +1890,12 @@ export class GameState {
         chosen = card;
         break;
       }
+    }
+    if (flips.length > 1 && this.humanSeats.includes(p.seat)) {
+      const answer = this.flipAnswers[this.flipNext++];
+      if (!answer) throw new FlipChoice({ seat: p.seat, kind, cards: clone(flips) });
+      for (const line of answer.news) this.addLog(line);
+      chosen = flips.find((c) => c.id === answer.id)!;
     }
     this.draws.push({ seat: p.seat, kind, cards: clone(flips), chosen: chosen.id, good: this.judgmentGood(kind, chosen) });
     const all = flips.map((c) => `the ${this.cardLabel(c)}`).join(" and ");
@@ -1823,6 +1912,18 @@ export class GameState {
     if (flips.length >= 2) this.addLog(`${p.name} flips ${all} and chooses the ${this.cardLabel(chosen)}.`);
     else this.addLog(`${p.name} flips the ${this.cardLabel(chosen)}.`);
     return chosen;
+  }
+
+  /** How many cards a player flips for a "draw!". */
+  private flipCount(p: PlayerState): number {
+    const lucky = this.abilityOf(p) === Ch.LUCKY_DUKE || this.abilityOf(p) === Ch.LEGEND_LUCKY_DUKE;
+    return (lucky ? 2 : 1) + (p.hasEquipment(C.GR_HORSESHOE) ? 1 : 0);
+  }
+
+  /** The flipped card a bot would choose. */
+  bestFlip(): number {
+    const { kind, cards } = this.flipWaiting!;
+    return (cards.find((c) => this.judgmentGood(kind, c)) ?? cards[0]).id;
   }
 
   private judgmentGood(kind: string, card: Card): boolean {

@@ -1754,3 +1754,11 @@ input:focus {
   padding: 8px 10px;
   width: 100%;
 }
+
+.compact .middle {
+  overflow: visible;
+}
+
+.last-move:has(.draw-shown) {
+  margin: 0 0 4px;
+}

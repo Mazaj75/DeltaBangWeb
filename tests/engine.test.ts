@@ -1542,3 +1542,71 @@ test("testing: every playable character can be forced, and nobody else gets it",
   base.setup(["A", "B", "C", "D"], 1, true);
   expect(base.forceCharacter(0, Ch.APACHE_KID)).not.toBe("");
 });
+
+describe("a person playing Lucky Duke chooses the card himself", () => {
+  test("Barrel: the shot waits for his choice, and either card can be taken", () => {
+    for (const pickHeart of [true, false]) {
+      const s = rig(FOUR, [Ch.WILLY_THE_KID, Ch.LUCKY_DUKE]);
+      s.humanSeats = [1];
+      equip(s, 1, C.BARREL);
+      setCard(s, 0, "spades");
+      setCard(s, 1, "hearts");
+      checkOk(play(s, 0, give(s, 0, C.SHOT), 1), "a BANG! at Lucky Duke");
+      expect(s.phase).toBe(Phase.FLIP);
+      expect(s.getActorSeat()).toBe(1);
+      const lines = s.logTotal;
+      s.addLog("Someone left.");
+      const cards = s.getView(1).flip!.cards;
+      expect(cards.length).toBe(2);
+      expect(s.applyAction(0, { type: "choose_flip", card_id: cards[0].id })).not.toBe("");
+      expect(s.applyAction(1, { type: "choose_flip", card_id: 424242 })).not.toBe("");
+      const id = cards.find((c) => (c.suit === "hearts") === pickHeart)!.id;
+      checkOk(s.applyAction(1, { type: "choose_flip", card_id: id }), "he chooses");
+      expect(s.phase).toBe(pickHeart ? Phase.PLAY : Phase.RESPOND);
+      expect(s.logLines).toContain("Someone left.");
+      expect(s.logTotal).toBeGreaterThan(lines + 1);
+      expect(s.getView(0).draws[0].chosen).toBe(id);
+      expect(s.totalCardCount()).toBe(C.deckSize());
+    }
+  });
+
+  test("Dynamite and then Jail at the start of his turn: two choices", () => {
+    const s = rig(FOUR, [Ch.WILLY_THE_KID, Ch.LUCKY_DUKE]);
+    s.humanSeats = [1];
+    equip(s, 1, C.DYNAMITE);
+    equip(s, 1, C.JAIL);
+    s.players[0].hand = [];
+    checkOk(s.applyAction(0, { type: "end_turn" }), "the turn passes to him");
+    expect(s.getView(1).flip!.kind).toBe(C.DYNAMITE);
+    checkOk(s.applyAction(1, chooseAction(s, 1)), "first choice");
+    expect(s.getView(1).flip!.kind).toBe(C.JAIL);
+    checkOk(s.applyAction(1, chooseAction(s, 1)), "second choice");
+    expect(s.phase).not.toBe(Phase.FLIP);
+    expect(s.getView(1).draws.length).toBe(2);
+    expect(s.totalCardCount()).toBe(C.deckSize());
+  });
+
+  test("whole games come out the same as when the choice is automatic", () => {
+    const sets = [C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH, C.SET_LEGENDS];
+    let choices = 0;
+    for (let g = 1; g <= 150; g++) {
+      const run = (humans: number[]) => {
+        const s = new GameState();
+        s.setup(["A", "B", "C", "D", "E"], g, true, sets);
+        s.forceCharacter(0, Ch.LUCKY_DUKE);
+        for (const p of s.players) if (p.character === "") s.pickCharacter(p.seat, p.offers[0]);
+        s.humanSeats = humans;
+        let steps = 0;
+        while (!s.isOver() && steps++ < 20000) {
+          const seat = s.getActorSeat();
+          if (s.phase === Phase.FLIP) choices++;
+          expect(s.applyAction(seat, chooseAction(s, seat))).toBe("");
+          if (s.phase !== Phase.FLIP) expect(s.totalCardCount()).toBe(C.deckSize(sets));
+        }
+        return [s.winners, s.turnNumber, s.logTotal, s.logLines];
+      };
+      expect(run([0])).toEqual(run([]));
+    }
+    expect(choices).toBeGreaterThan(100);
+  });
+});

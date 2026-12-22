@@ -196,6 +196,7 @@ export class Room {
     if (error) return error;
     this.state = state;
     this.seatOwners = order.map((e) => e.id);
+    state.humanSeats = this.seatOwners.flatMap((owner, seat) => (owner === "" ? [] : [seat]));
     this.leftSeats.clear();
     this.autopilotSeat = -1;
     this.pacedLog = 0;
