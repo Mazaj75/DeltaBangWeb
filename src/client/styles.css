@@ -1762,3 +1762,28 @@ input:focus {
 .last-move:has(.draw-shown) {
   margin: 0 0 4px;
 }
+
+/* While Cat Balou, Panico! and the like are aimed, cards in play can be tapped: make them easy to hit. */
+.in-play.pickable .mini {
+  box-shadow: 0 0 0 2px #c4422c;
+}
+
+.seat.compact .in-play.pickable {
+  gap: 8px;
+}
+
+.seat.compact .in-play.pickable .mini {
+  width: 34px;
+}
+
+/* The tags hold card names now. */
+.log-tag {
+  width: 84px;
+  padding: 2px 3px;
+  line-height: 1.2;
+}
+
+.last-move .log-tag {
+  width: auto;
+  padding: 2px 7px;
+}

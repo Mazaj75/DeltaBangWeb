@@ -88,8 +88,38 @@ export function typeBadge(kind: string): { text: string; color: string } {
   return { text: "PLAY ONCE", color: "#6b4026" };
 }
 
-/** The tag shown beside a log line: [label, colour]. Same rules as the Godot table. */
+/** The tag shown beside a log line: [label, colour]. The label is the card that was used;
+ *  a line without one keeps a general word (and a hit is always HIT). */
 export function logKind(line: string): [string, string] {
+  const [word, color] = logGroup(line);
+  if (["HIT", "OUT", "END", "PICK"].includes(word)) return [word, color];
+  return [usedCard(line)?.toUpperCase() ?? word, color];
+}
+
+/** The card a log line is about, as printed in its name, or null. */
+export function usedCard(line: string): string | null {
+  if (line.startsWith("Turn ") || / flips | is the Sheriff|^A new Feat/.test(line)) return null;
+  // An answer or a Bang!: the line names the card only when it is not the usual one.
+  const named = line.match(/ \(([^()]+)\)\.?$/)?.[1];
+  const special = named && CARD_NAMES.includes(named) ? named : null;
+  if (/ dodges/.test(line)) return special ?? C.displayName(C.DODGE);
+  if (/ fires back/.test(line) || / shoots /.test(line)) return special ?? C.displayName(C.SHOT);
+  if (line.includes(" punches ")) return C.displayName(C.PUNCH);
+  // Otherwise the first card named in the line is the one played.
+  let best: string | null = null;
+  let at = Infinity;
+  for (const card of CARD_NAMES) {
+    const m = new RegExp(`(?<![A-Za-z])${card.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`).exec(line.replaceAll("BANG!", "Bang!"));
+    if (m && m.index < at) {
+      best = card;
+      at = m.index;
+    }
+  }
+  return best;
+}
+
+/** The kind of a log line and its colour. Same rules as the Godot table. */
+function logGroup(line: string): [string, string] {
   if (line.startsWith("Game over")) return ["END", "#a87f30"];
   if (line.includes(" has chosen") || line.includes("chooses a character") || line.includes("took too long;")) return ["PICK", "#80583e"];
   if (line.includes(" is out")) return ["OUT", "#7a1f14"];

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import * as C from "../src/shared/cards";
 import * as Ch from "../src/shared/characters";
 import * as R from "../src/shared/roles";
+import { logKind } from "../src/client/ui";
 import * as F from "../src/shared/feats";
 import { GameState, Phase, BANDIT_BOUNTY, MIN_PLAYERS, MAX_PLAYERS, type Action } from "../src/shared/game";
 import { chooseAction } from "../src/shared/bot";
@@ -1609,4 +1610,27 @@ describe("a person playing Lucky Duke chooses the card himself", () => {
     }
     expect(choices).toBeGreaterThan(100);
   });
+});
+
+test("log tags name the card that was used", () => {
+  const tags: Record<string, string> = {
+    "Pike shoots at Mesa!": "BANG!",
+    "Pike shoots at Mesa! (Mancato!)": "MANCATO!",
+    "Pike dodges the shot.": "MANCATO!",
+    "Pike dodges the Gatling!": "MANCATO!",
+    "Pike dodges the shot (Sombrero).": "SOMBRERO",
+    "Pike fires back in the Duello!": "BANG!",
+    "Pike challenges Mesa to a Duello!": "DUELLO!",
+    "Pike plays Cat Balou on Mesa's Volcanic.": "CAT BALOU",
+    "Pike plays Panico! on Mesa.": "PANICO!",
+    "Pike takes a card from the General Store.": "GENERAL STORE",
+    "Pike takes the Diligenza and draws 2.": "DILIGENZA",
+    "Pike equips a Rev. Carabine.": "REV. CARABINE",
+    "Pike is hit by the Gatling!": "HIT",
+    "Pike is hit!": "HIT",
+    "Pike is out! They were a Renegade.": "OUT",
+    "Turn 3: Pike's turn.": "NEWS",
+    "Pike draws from the deck.": "DRAW",
+  };
+  for (const [line, tag] of Object.entries(tags)) expect(logKind(line)[0], line).toBe(tag);
 });

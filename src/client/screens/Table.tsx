@@ -286,6 +286,20 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     doSend(playAction(selected.id, seat));
   };
 
+  // Panico!, Cat Balou and the like, straight on the table: a card in front of a player is
+  // that card, anywhere else on the player is a random card from their hand.
+  const onSeatTapped = (seat: number) => {
+    if (selected && needsCardChoice(selected.kind) && players[seat].hand_count > 0) {
+      if (needsExtra(selected.kind) && selectedExtra === -1) return;
+      doSend(playAction(selected.id, seat, RANDOM_HAND_CARD));
+    } else onTarget(seat); // An empty hand leaves only the cards in play: the buttons list them.
+  };
+  const onSeatCardTapped = (seat: number, card: Card) => {
+    if (!selected) return;
+    if (C.isGold(card.kind)) setToast(`The ${cardName(card.kind)} can't be taken: it is a Gold Rush card.`);
+    else doSend(playAction(selected.id, seat, card.id));
+  };
+
   const playAction = (cardId: number, target = -1, targetCard = -1): Action => {
     const action: Action = { type: "play", card_id: cardId, target, target_card: targetCard };
     if (selectedExtra !== -1) action.extra_card_id = selectedExtra;
@@ -345,6 +359,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     if (selected) {
       const cn = cardName(selected.kind);
       if (selectedExtra === -1 && needsExtra(selected.kind)) return make("Pick a second card", `It goes with the ${cn}: tap a card to discard.`, "you");
+      if (selectedTarget === -1 && needsCardChoice(selected.kind)) return make(cn, "Tap a card in front of a player, or the player for a random card from their hand.", "you");
       if (selectedTarget === -1) return make("Pick a target", `${cn}: tap a glowing seat, or tap the card again to put it back.`, "you");
       return make("Pick a card", `Which of ${name(selectedTarget)}'s cards? Tap ${cn} again to put it back.`, "you");
     }
@@ -407,7 +422,7 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
     else if (view.phase === Phase.DISCARD) text = "Tap a card to discard it.";
     else if (view.phase === Phase.RESPOND) text = view.pending.reason === REASON_EMPORIO ? "Take one of the revealed cards." : view.pending.reason === REASON_BRAWL ? "Choose a card to make them discard." : "Tap a glowing card to answer.";
     else if (docMode) text = docPicks.length < 2 ? "Tap two cards to discard." : "Pick who to shoot.";
-    else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? "Tap a glowing seat." : "Choose which card to take.";
+    else if (selected) text = selectedExtra === -1 && needsExtra(selected.kind) ? "Tap a second card to discard with it." : selectedTarget === -1 ? (needsCardChoice(selected.kind) ? "Tap a glowing card or player." : "Tap a glowing seat.") : "Choose which card to take.";
     return <><b className="hl">Your move.</b> <span className="muted">{text}</span></>;
   })();
 
@@ -487,7 +502,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
           }
           btn("End turn", () => doSend({ type: "end_turn" }), "primary");
         } else if (selectedTarget === -1) {
-          if (!(needsExtra(selected.kind) && selectedExtra === -1)) {
+          // On a phone, buttons for every player would cover the cards to tap for Cat Balou and the like.
+          if (!(needsExtra(selected.kind) && selectedExtra === -1) && !(compact && needsCardChoice(selected.kind))) {
             for (const seat of view.options[selected.id] ?? []) btn(`${name(seat)}${seat === mySeat ? " (you)" : ""} · distance ${players[seat].distance}`, () => onTarget(seat));
           }
           btn("Deselect", cancelSelection, "ghost");
@@ -583,7 +599,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
         compact={compact}
         phone={phone}
         callout={callouts[p.seat]}
-        onTarget={onTarget}
+        onTarget={onSeatTapped}
+        onTargetCard={selected && needsCardChoice(selected.kind) ? onSeatCardTapped : undefined}
         onInspectCharacter={(seat) => setPop({ kind: "character", seat })}
         onInspectCard={(card, seat) => setPop({ kind: "card", card, seat })}
         style={style}

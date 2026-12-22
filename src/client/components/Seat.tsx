@@ -14,7 +14,7 @@ export interface Callout {
   key: number;
 }
 
-export function Seat({ player, view, targetable, compact, phone = false, callout, onTarget, onInspectCharacter, onInspectCard, style, hideRole = false }: {
+export function Seat({ player, view, targetable, compact, phone = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, style, hideRole = false }: {
   player: PublicPlayer;
   view: View;
   targetable: boolean;
@@ -23,6 +23,8 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
   phone?: boolean;
   callout?: Callout;
   onTarget: (seat: number) => void;
+  /** Set while a card like Cat Balou is being aimed: a tap on a card in play picks that card. */
+  onTargetCard?: (seat: number, card: Card) => void;
   onInspectCharacter: (seat: number) => void;
   onInspectCard: (card: Card, seat: number) => void;
   style?: React.CSSProperties;
@@ -94,15 +96,16 @@ export function Seat({ player, view, targetable, compact, phone = false, callout
         </span>
       </div>
       {inPlay.length > 0 ? (
-        <div className="in-play" onClick={(e) => e.stopPropagation()}>
+        <div className={`in-play ${targetable && onTargetCard ? "pickable" : ""}`} onClick={(e) => !targetable && e.stopPropagation()}>
           {inPlay.map((card) => (
             <button
               key={card.id}
               className={`mini ${isGreen(card, view) ? "green-wait" : ""}`}
-              title={`${cardName(card.kind)}: click to see what it does`}
+              title={targetable && onTargetCard ? `Take the ${cardName(card.kind)}` : `${cardName(card.kind)}: click to see what it does`}
               onClick={(e) => {
                 e.stopPropagation();
-                if (targetable) onTarget(player.seat);
+                if (targetable && onTargetCard) onTargetCard(player.seat, card);
+                else if (targetable) onTarget(player.seat);
                 else onInspectCard(card, player.seat);
               }}
             >

@@ -1096,7 +1096,8 @@ export class GameState {
           this.addLog(`${p.name} shoots a free BANG! (Sid Ketchum).`);
         }
         this.shotsThisTurn += 1;
-        this.addLog(`${p.name} shoots at ${t.name}!`);
+        // Calamity Janet and the like: say which card it really was.
+        this.addLog(`${p.name} shoots at ${t.name}!${card.kind === C.SHOT ? "" : ` (${C.displayName(card.kind)})`}`);
         if (seat === this.currentSeat && this.distance(seat, target) >= 2) this.turnLog.far_bang = true;
         this.bang(seat, target, true);
         break;
@@ -1245,31 +1246,33 @@ export class GameState {
     }
     this.mollyDraws(p, card, reason);
 
+    // Named when it is not the usual card (a Sombrero, or Calamity Janet's Bang! as a Mancato!).
+    const other = card.kind === this.pending.needs ? "" : ` (${C.displayName(card.kind)})`;
     switch (reason) {
       case REASON_SHOT:
         this.pending.dodges_left = Number(this.pending.dodges_left) - 1;
-        if (this.pending.dodges_left > 0) this.addLog(`${p.name} dodges, but needs one more Mancato!`);
+        if (this.pending.dodges_left > 0) this.addLog(`${p.name} dodges, but needs one more Mancato!${other}`);
         else {
-          this.addLog(`${p.name} dodges the shot.`);
+          this.addLog(`${p.name} dodges the shot${other}.`);
           this.finishRequest();
         }
         break;
       case REASON_VOLLEY:
         this.pending.dodges_left = Number(this.pending.dodges_left) - 1;
-        if (this.pending.dodges_left > 0) this.addLog(`${p.name} dodges, but needs one more Mancato!`);
+        if (this.pending.dodges_left > 0) this.addLog(`${p.name} dodges, but needs one more Mancato!${other}`);
         else {
-          this.addLog(`${p.name} dodges the Gatling!`);
+          this.addLog(`${p.name} dodges the Gatling!${other}`);
           this.askNextInQueue();
         }
         break;
       case REASON_STAMPEDE:
-        this.addLog(`${p.name} fires back at the Indiani! and turns them.`);
+        this.addLog(`${p.name} fires back at the Indiani! and turns them${other}.`);
         this.askNextInQueue();
         break;
       case REASON_STANDOFF: {
         // The other duelist must now answer with a Bang! of their own.
         const opponent = Number(this.pending.opponent);
-        this.addLog(`${p.name} fires back in the Duello!`);
+        this.addLog(`${p.name} fires back in the Duello!${other}`);
         this.pending.opponent = seat;
         this.pending.responder = opponent;
         break;
