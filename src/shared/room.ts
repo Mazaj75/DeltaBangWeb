@@ -81,7 +81,7 @@ export interface ChatLine {
   text: string;
 }
 /** Bots that mind being talked to: what they answer, and from which message on one of them walks out. */
-export const BOT_REPLY = "Stfu";
+export const BOT_REPLY = "Stfu nigger";
 export const BOT_GOODBYE = "Fuck this game";
 export const BOT_PATIENCE = 5;
 const REPLY_AFTER = 700;
