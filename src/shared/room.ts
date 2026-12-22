@@ -121,6 +121,8 @@ export class Room {
   botDelay: number;
   /** log total when the last bot pause was set: later lines are what there is to read. */
   private pacedLog = 0;
+  /** Testing: the character the player gets in a bot game. Only the offline connection sets it. */
+  testCharacter = "";
   private botTimer: unknown = null;
   private afkTimer: unknown = null;
   private closed = false;
@@ -197,6 +199,14 @@ export class Room {
     this.leftSeats.clear();
     this.autopilotSeat = -1;
     this.pacedLog = 0;
+    if (this.testCharacter) {
+      const seat = this.seatOwners.findIndex((owner) => owner !== "");
+      const problem = state.forceCharacter(seat, this.testCharacter);
+      if (problem) {
+        this.state = null;
+        return problem;
+      }
+    }
     this.pickForBots();
     for (const m of this.members) if (m.connected) this.deliver(m.id, { t: "started" });
     this.broadcastLobby();

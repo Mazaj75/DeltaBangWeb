@@ -1526,3 +1526,19 @@ test("bots wait for what there is to read, not for dull steps", () => {
   expect(readingPace(["Dusty shoots at Mesa!"], ["Jakub"])).toBe(BOT_PACE.attack);
   expect(readingPace(["Dusty shoots at Jakub!"], ["Jakub"])).toBe(BOT_PACE.attack + BOT_PACE.about_you);
 });
+
+test("testing: every playable character can be forced, and nobody else gets it", () => {
+  const sets = [C.SET_BASE, C.SET_DODGE_CITY, C.SET_GOLD_RUSH];
+  Ch.pool(sets).forEach((id, i) => {
+    const s = new GameState();
+    s.setup(["A", "B", "C", "D", "E"], i + 1, true, sets);
+    expect(s.forceCharacter(2, id)).toBe("");
+    expect(s.players[2].character).toBe(id);
+    const offered = s.players.filter((p) => p.seat !== 2).flatMap((p) => p.offers);
+    expect(offered).not.toContain(id);
+    expect(new Set(offered).size).toBe(offered.length);
+  });
+  const base = new GameState();
+  base.setup(["A", "B", "C", "D"], 1, true);
+  expect(base.forceCharacter(0, Ch.APACHE_KID)).not.toBe("");
+});

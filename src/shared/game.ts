@@ -332,6 +332,19 @@ export class GameState {
     return "";
   }
 
+  /** Testing (bot games): this seat plays `character`. If someone else was offered it, they swap. */
+  forceCharacter(seat: number, character: string): string {
+    if (this.phase !== Phase.CHOOSE_CHARACTER || !this.isValidSeat(seat)) return "The game has already started.";
+    if (!Ch.pool(this.sets).includes(character)) return "That character needs an expansion that is off.";
+    const mine = this.players[seat].offers;
+    if (!mine.includes(character)) {
+      const other = this.players.find((p) => p.offers.includes(character));
+      if (other) other.offers[other.offers.indexOf(character)] = mine[0];
+      mine[0] = character;
+    }
+    return this.pickCharacter(seat, character);
+  }
+
   /** A player picks one of their two offered characters. The game starts once everyone has picked. */
   pickCharacter(seat: number, character: string): string {
     if (this.phase !== Phase.CHOOSE_CHARACTER) return "Everyone has already chosen.";

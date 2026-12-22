@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "react";
 import * as C from "../../shared/cards";
+import * as Ch from "../../shared/characters";
 import { GameState } from "../../shared/game";
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
@@ -13,6 +14,8 @@ import { useInstall } from "../install";
 export interface OfflineSettings {
   seats: number;
   sets: string[];
+  /** Testing: play this character instead of picking from two. */
+  character?: string;
 }
 
 let introSeen = false;
@@ -41,6 +44,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
     }
     return { seats: 5, sets: [C.SET_BASE] };
   });
+  const [testing, setTesting] = useState(!!offline.character);
 
   useEffect(() => {
     if (opened) return;
@@ -68,6 +72,10 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
 
   const [lo, hi] = GameState.playerLimits(offline.sets);
   const seats = Math.max(lo, Math.min(hi, offline.seats));
+
+  const characters = Ch.pool(offline.sets).sort((a, b) => Ch.displayName(a).localeCompare(Ch.displayName(b)));
+  // A character from an expansion that has been switched off can't be played.
+  const character = offline.character && characters.includes(offline.character) ? offline.character : "";
 
   return (
     <div className={`menu ${opened ? "opened" : "intro"}`}>
@@ -100,11 +108,35 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
 
         {tab === "bots" ? (
           <div className="tab-page">
-            <SetPicker sets={offline.sets} onChange={(sets) => setOffline({ seats, sets })} />
+            <SetPicker sets={offline.sets} onChange={(sets) => setOffline({ ...offline, seats, sets })} />
             <SeatPicker seats={seats} lo={lo} hi={hi} onChange={(s) => setOffline({ ...offline, seats: s })} note="You and the rest are bots." />
-            <button className="btn primary big" onClick={() => onOffline({ seats, sets: offline.sets })}>
-              Deal the cards
-            </button>
+            <div className="deal-row">
+              <button className="btn primary big" onClick={() => onOffline({ seats, sets: offline.sets, character })}>
+                Deal the cards
+              </button>
+              <button
+                className="btn ghost"
+                aria-expanded={testing}
+                onClick={() => {
+                  if (testing) setOffline({ ...offline, character: "" });
+                  setTesting(!testing);
+                }}
+              >
+                {testing ? "Turn off testing" : "Testing"}
+              </button>
+            </div>
+            {testing ? (
+              <label className="field test-field">
+                <span>Play as</span>
+                <select value={character} onChange={(e) => setOffline({ ...offline, character: e.target.value })}>
+                  <option value="">Pick from two, as usual</option>
+                  {characters.map((c) => (
+                    <option key={c} value={c}>{Ch.displayName(c)}</option>
+                  ))}
+                </select>
+                {character ? <span className="muted small">{Ch.cardText(character)}</span> : null}
+              </label>
+            ) : null}
           </div>
         ) : !ONLINE_AVAILABLE ? (
           <div className="tab-page">

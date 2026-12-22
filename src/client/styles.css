@@ -1732,3 +1732,25 @@ input:focus {
 .draw-shown .draw-other {
   opacity: 0.45;
 }
+
+.deal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.test-field {
+  margin: 14px 0 0;
+}
+
+.test-field select {
+  font: inherit;
+  font-size: 18px;
+  color: var(--ink);
+  background: var(--paper, #f0dfba);
+  border: 2px solid #9c7a4a;
+  border-radius: 4px;
+  padding: 8px 10px;
+  width: 100%;
+}

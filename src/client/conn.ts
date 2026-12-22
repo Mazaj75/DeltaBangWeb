@@ -15,10 +15,11 @@ export class OfflineConn implements Conn {
   private room: Room;
   private readonly me = "me";
 
-  constructor(private onMessage: (msg: ServerMessage) => void) {
+  constructor(private onMessage: (msg: ServerMessage) => void, testCharacter = "") {
     // ?botdelay=50 in the address speeds the bots up (for testing).
     const delay = Number(new URLSearchParams(location.search).get("botdelay"));
     this.room = new Room("LOCAL", (_id, msg) => queueMicrotask(() => this.onMessage(msg)), undefined, delay > 0 ? delay : undefined);
+    this.room.testCharacter = testCharacter;
   }
 
   send(msg: ClientMessage): void {

@@ -123,7 +123,7 @@ export function App() {
 
   const startOffline = (s: OfflineSettings) => {
     setStatus(null);
-    const c = new OfflineConn(onMessage);
+    const c = new OfflineConn(onMessage, s.character);
     conn.current = c;
     c.send({ t: "create", name: playerName() });
     c.send({ t: "settings", seats: s.seats, sets: s.sets });
