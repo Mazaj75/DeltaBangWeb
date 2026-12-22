@@ -21,17 +21,32 @@ const setsWith = (has: (set: string) => boolean) => C.ALL_SETS.filter(has).map((
 const CARD_SETS = setsWith((set) => Object.keys(C.CARDS).some((kind) => C.setOf(kind) === set));
 const CHARACTER_SETS = setsWith((set) => set in Ch.SET_CHARACTERS || set === C.SET_LEGENDS);
 const EVENT_SETS = setsWith((set) => Ev.eventsOf(set).length > 0);
-const FILTERS = setsWith((set) => [...CARD_SETS, ...CHARACTER_SETS, ...EVENT_SETS].some((s) => s.id === set));
+const CARD_FILTERS = setsWith((set) => [...CARD_SETS, ...EVENT_SETS].some((s) => s.id === set) || set === C.SET_LEGENDS);
+
+type List = "cards" | "characters";
 
 export function Rules() {
+  // The cards and the characters are two lists, each with a filter of its own.
   const [filter, setFilter] = useState("");
-  const list = useRef<HTMLDivElement>(null);
-  const only = (sets: { id: string; label: string }[]) => sets.filter((s) => !filter || s.id === filter);
-  const choose = (id: string) => {
-    setFilter(id);
-    // Back to the top of the list: what was on the screen may be gone.
-    requestAnimationFrame(() => list.current?.scrollIntoView({ block: "start" }));
-  };
+  const [who, setWho] = useState("");
+  const lists = { cards: useRef<HTMLDivElement>(null), characters: useRef<HTMLDivElement>(null) };
+  const only = (sets: { id: string; label: string }[], pick = filter) => sets.filter((s) => !pick || s.id === pick);
+  // To the top of a list: after a new choice, what was on the screen may be gone.
+  const show = (list: List) => requestAnimationFrame(() => lists[list].current?.scrollIntoView({ block: "start" }));
+  const bar = (list: List, sets: { id: string; label: string }[], picked: string, pick: (id: string) => void) => (
+    <div className="rules-filter">
+      <div className="rules-lists">
+        {(["cards", "characters"] as const).map((l) => (
+          <button key={l} className={l === list ? "active" : ""} aria-current={l === list} onClick={() => show(l)}>{l === "cards" ? "Cards" : "Characters"}</button>
+        ))}
+      </div>
+      <div className="rules-sets" role="group" aria-label={`Show the ${list} of`}>
+        {[{ id: "", label: "All" }, ...sets].map((o) => (
+          <button key={o.id} className={picked === o.id ? "active" : ""} aria-pressed={picked === o.id} onClick={() => { pick(o.id); show(list); }}>{o.label}</button>
+        ))}
+      </div>
+    </div>
+  );
   return (
     <div className="rules">
       <Section title="How to win" intro="Everyone gets a secret role. Only the Sheriff's is shown to all.">
@@ -96,12 +111,8 @@ export function Rules() {
         </ul>
       </Section>
 
-      <div className="rules-list" ref={list}>
-      <div className="rules-filter" role="group" aria-label="Show the cards of">
-        {[{ id: "", label: "All" }, ...FILTERS].map((o) => (
-          <button key={o.id} className={filter === o.id ? "active" : ""} aria-pressed={filter === o.id} onClick={() => choose(o.id)}>{o.label}</button>
-        ))}
-      </div>
+      <div className="rules-list" ref={lists.cards}>
+      {bar("cards", CARD_FILTERS, filter, setFilter)}
 
       {only(CARD_SETS).length > 0 ? (
       <Section title="Cards" intro="Brown cards are played once. Blue cards stay in front of you. Weapons replace your last one. Green cards can be used from your next turn. Orange cards are blue cards that run on Loads.">
@@ -185,9 +196,12 @@ export function Rules() {
       </Section>
       ) : null}
 
-      {only(CHARACTER_SETS).length > 0 ? (
+      </div>
+
+      <div className="rules-list" ref={lists.characters}>
+      {bar("characters", CHARACTER_SETS, who, setWho)}
       <Section title="Characters" intro="Each player picks one of two. It sets your health and gives one ability that is always on.">
-        {only(CHARACTER_SETS).map((set) => (
+        {only(CHARACTER_SETS, who).map((set) => (
           <div key={set.id}>
             <h4 className="rules-set">{set.label}</h4>
             {(Ch.SET_CHARACTERS[set.id] ?? Ch.legendIds())
@@ -203,7 +217,6 @@ export function Rules() {
           </div>
         ))}
       </Section>
-      ) : null}
       </div>
     </div>
   );

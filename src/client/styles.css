@@ -1903,18 +1903,40 @@ input:focus {
   position: sticky;
   top: -6px;
   z-index: 5;
+  padding: 10px 0;
+  background: var(--panel);
+  border-bottom: 1px solid #5a4330;
+}
+.rules-lists {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 8px;
+}
+.rules-lists button {
+  min-height: 34px;
+  padding: 2px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+.rules-lists button.active {
+  border-color: var(--highlight);
+  color: var(--paper);
+}
+.rules-sets {
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  padding: 14px 0 10px;
-  background: var(--panel);
-  border-bottom: 1px solid #5a4330;
   scrollbar-width: none;
 }
-.rules-filter::-webkit-scrollbar {
+.rules-sets::-webkit-scrollbar {
   display: none;
 }
-.rules-filter button {
+.rules-sets button {
   flex: none;
   min-height: 36px;
   padding: 4px 13px;
@@ -1926,14 +1948,21 @@ input:focus {
   font-size: 14px;
   cursor: pointer;
 }
-.rules-filter button.active {
+.rules-sets button.active {
   border-color: var(--highlight);
   background: var(--highlight);
   color: #2a1a0d;
   font-weight: 700;
 }
+.rules-filter + .rules-section {
+  border-top: none;
+}
+/* Room for the bar to reach the top even when few are left. */
+.rules-list {
+  min-height: 70vh;
+}
 @media (min-width: 700px) {
-  .rules-filter {
+  .rules-sets {
     flex-wrap: wrap;
   }
 }
