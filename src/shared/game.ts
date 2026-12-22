@@ -187,6 +187,12 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** Cards aimed at one player that count as an attack on them. */
+const HOSTILE_KINDS = [
+  C.SHOT, C.STANDOFF, C.HEIST, C.SABOTAGE, C.JAIL, C.PUNCH, C.PEPPERBOX, C.SPRINGFIELD,
+  C.RAG_TIME, C.CAN_CAN,
+];
+
 /** Which cards Sid Ketchum gives up first when he discards two to survive (lowest first). */
 function sidKeep(kind: string): number {
   return kind === C.DODGE ? 3 : kind === C.SHOT ? 2 : 1;
@@ -232,6 +238,9 @@ export class GameState {
   turnLog: Record<string, any> = {};
   lastPlayedCard: Card | null = null;
   hitByFeat = false;
+  /** Who has attacked whom: hostility[from][to] counts targeted attacks (a BANG!, a Duello!,
+   *  a Panico!, a Jail...). Everyone at the table sees these, so the bots may use them. */
+  hostility: number[][] = [];
 
   // ===========================================================================
   // Setup
@@ -294,6 +303,7 @@ export class GameState {
       for (let i = 0; i < 3; i++) this.equipMarket.push(this.equipDeck.pop()!);
     }
     this.discardPile = [];
+    this.hostility = this.players.map(() => this.players.map(() => 0));
     this.kitLook = [];
     this.kitTaken = 0;
     this.winners = "";
@@ -944,6 +954,7 @@ export class GameState {
     this.takeCard(p.hand, cardId);
     const kind = this.playKind(p, card);
     if (this.needsSecondCard(kind)) this.discardPile.push(this.takeCard(p.hand, extraId)!);
+    if (HOSTILE_KINDS.includes(kind)) this.noteHostility(seat, target);
 
     if (C.isWeapon(kind)) {
       if (p.weapon) this.discardPile.push(p.weapon);
@@ -1197,6 +1208,13 @@ export class GameState {
     return "";
   }
 
+  /** Remembers that `from` attacked `to` (seen by everyone). */
+  noteHostility(from: number, to: number): void {
+    if (!this.isValidSeat(from) || !this.isValidSeat(to) || from === to) return;
+    if (!this.hostility[from]) this.hostility = this.players.map(() => this.players.map(() => 0));
+    this.hostility[from][to] += 1;
+  }
+
   private chuckDraw(seat: number): string {
     const p = this.players[seat];
     if (this.abilityOf(p) !== Ch.CHUCK_WENGAM) return "Only Chuck Wengam can do that.";
@@ -1241,6 +1259,7 @@ export class GameState {
     }
     for (const id of ids) this.discardPile.push(this.takeCard(p.hand, id)!);
     p.docUsed = true;
+    this.noteHostility(seat, target);
     this.addLog(`${p.name} discards two cards for a BANG! at ${this.players[target].name}.`);
     this.bang(seat, target);
     return "";
@@ -1309,6 +1328,7 @@ export class GameState {
     if (this.diamondShield(this.players[target]) && card.suit === "diamonds") return "Apache Kid is unaffected by Diamonds.";
     this.takeCard(p.equipment, card.id);
     this.discardPile.push(card);
+    this.noteHostility(seat, target);
     this.addLog(`${p.name} fires the Derringer at ${this.players[target].name}!`);
     this.draw(p, 1);
     this.bang(seat, target);
@@ -1327,6 +1347,7 @@ export class GameState {
       if (this.diamondShield(this.players[shotAt]) && card.suit === "diamonds") return "Apache Kid is unaffected by Diamonds.";
       this.takeCard(p.equipment, card.id);
       this.discardPile.push(card);
+      this.noteHostility(seat, shotAt);
       this.addLog(`${p.name} fires the ${C.displayName(card.kind)} at ${this.players[shotAt].name}!`);
       this.bang(seat, shotAt);
       return "";
@@ -2372,6 +2393,7 @@ export class GameState {
           return "Pick a player in range.";
         }
         this.payGold(p, 2);
+        this.noteHostility(seat, shotAt);
         this.addLog(`${p.name} pays 2 gold nuggets for an extra BANG!.`);
         this.bang(seat, shotAt);
         return "";

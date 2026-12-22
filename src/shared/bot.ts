@@ -172,35 +172,59 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
   return true;
 }
 
-/** Chooses who to attack among `targets`, or -1 if attacking any of them would hurt the bot's own team. */
+/**
+ * Chooses who to attack among `targets`, or -1 to hold fire. Bots only know what a person at
+ * the table would know: the Sheriff's role, the roles of dead players, and who has attacked
+ * whom so far (state.hostility). So, like real players:
+ * - the Sheriff and Deputies don't shoot blindly in the first round; they go after players who
+ *   have attacked the Sheriff (or them), and only later pick someone when nobody has shown
+ *   their hand;
+ * - Outlaws go for the Sheriff, then for whoever defends him;
+ * - the Renegade lies low in the first round, then thins out everyone but the Sheriff;
+ * - everyone holds a grudge against whoever attacked them;
+ * - ties are broken differently each turn, so one seat isn't picked over and over.
+ */
 function pickEnemy(state: GameState, seat: number, targets: number[]): number {
   const me = state.players[seat];
   const warden = state.wardenSeat();
-  const preferred: number[] = [];
-  const acceptable: number[] = [];
-  for (const target of targets) {
-    const them = state.players[target];
-    const knownRole = target === warden || !them.alive ? them.role : "";
-    switch (me.role) {
-      case R.BANDIT:
-        if (target === warden) preferred.push(target);
-        else acceptable.push(target);
-        break;
-      case R.WARDEN:
-      case R.DEPUTY:
-        if (knownRole !== R.WARDEN) acceptable.push(target);
-        break;
-      case R.DRIFTER:
-        // Thin out everyone else first; save the Sheriff for last.
-        if (target !== warden || state.aliveCount() <= 2) acceptable.push(target);
-        break;
+  const hostile = (from: number, to: number) => state.hostility[from]?.[to] ?? 0;
+  const firstRound = state.turnNumber <= state.players.length;
+  // How much `t` has acted against the Sheriff, and for him (attacking his attackers).
+  const againstLaw = (t: number) => hostile(t, warden);
+  const forLaw = (t: number) =>
+    state.players.reduce((sum, _p, other) => sum + (againstLaw(other) > 0 ? hostile(t, other) : 0), 0);
+
+  const lawful = me.role === R.WARDEN || me.role === R.DEPUTY;
+  const scored: [number, number][] = [];
+  for (const t of targets) {
+    const them = state.players[t];
+    if (!them.alive || t === seat) continue;
+    const known = t === warden ? R.WARDEN : "";
+    let score = 2 * hostile(t, seat); // a grudge
+    if (lawful) {
+      if (known === R.WARDEN) continue; // never shoot the Sheriff
+      score += (me.role === R.WARDEN ? 3 : 1.5) * againstLaw(t) - forLaw(t);
+      if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
+    } else if (me.role === R.BANDIT) {
+      if (known === R.WARDEN) score += 6 + (them.maxHp - them.hp);
+      else score += 2 * forLaw(t) - 2 * againstLaw(t);
+      // Fellow attackers of the Sheriff are probably fellow Outlaws: leave them alone.
+      if (known !== R.WARDEN && againstLaw(t) > 0 && hostile(t, seat) === 0) continue;
+    } else {
+      // Renegade: thin out the others, keep the Sheriff for last, and don't start fights in
+      // the first round.
+      if (known === R.WARDEN && state.aliveCount() > 2) continue;
+      if (score <= 0 && firstRound) continue;
+      score += 1;
     }
+    // Finishing off a wounded enemy is worth a little, but not enough to gang up for no reason.
+    score += (them.maxHp - them.hp) * 0.25;
+    scored.push([t, score]);
   }
-  const pool = preferred.length > 0 ? preferred : acceptable;
-  if (pool.length === 0) return -1;
-  let best = pool[0];
-  for (const t of pool) if (state.players[t].hp < state.players[best].hp) best = t;
-  return best;
+  if (scored.length === 0) return -1;
+  const top = Math.max(...scored.map(([, sc]) => sc));
+  const best = scored.filter(([, sc]) => top - sc < 0.5).map(([t]) => t);
+  return best[(state.turnNumber * 7 + seat * 3) % best.length];
 }
 
 /** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */

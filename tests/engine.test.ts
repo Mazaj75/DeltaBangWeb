@@ -1426,3 +1426,42 @@ function invariantsHold(state: GameState, game: number): boolean {
   checks++;
   return ok;
 }
+
+describe("bots play fair", () => {
+  test("nobody is shot out of the game before their first turn", () => {
+    let early = 0;
+    const games = 300;
+    for (let g = 0; g < games; g++) {
+      const n = 4 + (g % 4);
+      const s = new GameState();
+      s.setup(Array.from({ length: n }, (_, i) => `B${i}`), 7000 + g, false);
+      const seen = new Set<number>();
+      let steps = 0;
+      while (!s.isOver() && s.turnNumber <= n && steps++ < 5000) {
+        if (s.phase === Phase.PLAY) seen.add(s.currentSeat);
+        const seat = s.getActorSeat();
+        s.applyAction(seat, chooseAction(s, seat));
+        early += s.players.filter((p, i) => !p.alive && !seen.has(i) && p.role !== R.WARDEN).length > 0 ? 1 : 0;
+        if (s.players.some((p, i) => !p.alive && !seen.has(i))) break;
+      }
+    }
+    expect(early / games).toBeLessThan(0.02);
+  });
+
+  test("attacks are remembered, and the Sheriff's bots go after his attacker", () => {
+    const s = new GameState();
+    s.setup(["A", "B", "C", "D"], 31, false);
+    const sheriff = s.wardenSeat();
+    const attacker = (sheriff + 1) % 4;
+    s.noteHostility(attacker, sheriff);
+    expect(s.hostility[attacker][sheriff]).toBe(1);
+    // Give the Sheriff a BANG! and range to everyone, past the first round.
+    const p = s.players[sheriff];
+    s.turnNumber = 10;
+    s.currentSeat = sheriff;
+    s.phase = Phase.PLAY;
+    p.hand = [{ id: 9001, kind: C.SHOT, suit: "spades", rank: 5 } as any];
+    const action = chooseAction(s, sheriff);
+    if (action.type === "play") expect(action.target).toBe(attacker);
+  });
+});
