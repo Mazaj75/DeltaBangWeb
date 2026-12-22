@@ -16,7 +16,7 @@ export interface Callout {
   key: number;
 }
 
-export function Seat({ player, view, targetable, compact, phone = false, oval = false, onTop = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, style, hideRole = false }: {
+export function Seat({ player, view, targetable, compact, phone = false, oval = false, onTop = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, usable, hasAbility = false, style, hideRole = false }: {
   player: PublicPlayer;
   view: View;
   targetable: boolean;
@@ -33,6 +33,10 @@ export function Seat({ player, view, targetable, compact, phone = false, oval = 
   onTargetCard?: (seat: number, card: Card) => void;
   onInspectCharacter: (seat: number) => void;
   onInspectCard: (card: Card, seat: number) => void;
+  /** Cards in front of them that can be used now, with a tap. */
+  usable?: number[];
+  /** There is something to do with a tap on the plate. */
+  hasAbility?: boolean;
   style?: React.CSSProperties;
   /** "Hide role": your own role shows as unknown, like everyone else's. */
   hideRole?: boolean;
@@ -73,6 +77,7 @@ export function Seat({ player, view, targetable, compact, phone = false, oval = 
           {callout.text}
         </div>
       ) : null}
+      {hasAbility ? <div className="ability-tag">Tap for more</div> : null}
       <div className="seat-head">
         <div className="avatar" data-zoom={player.character ? zoomOf("character", player.character) : undefined}>{player.character ? <img src={faceArt(player.character)} className={hasPortrait(player.character) ? "" : "from-card"} alt="" draggable={false} /> : <span>?</span>}</div>
         <div className="seat-names">
@@ -110,7 +115,7 @@ export function Seat({ player, view, targetable, compact, phone = false, oval = 
             <button
               key={card.id}
               data-zoom={zoomOf("card", card)}
-              className={`mini ${isGreen(card, view) ? "green-wait" : ""}`}
+              className={`mini ${isGreen(card, view) ? "green-wait" : ""} ${usable?.includes(card.id) ? "usable" : ""}`}
               title={targetable && onTargetCard ? `Take the ${cardName(card.kind)}` : `${cardName(card.kind)}: click to see what it does`}
               onClick={(e) => {
                 e.stopPropagation();

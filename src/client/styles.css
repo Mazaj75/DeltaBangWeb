@@ -1227,18 +1227,7 @@ input:focus {
   align-self: center;
 }
 
-.action-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
 
-.move-hint {
-  font-size: 16px;
-}
 
 .buttons {
   display: flex;
@@ -1410,9 +1399,6 @@ input:focus {
     padding: 6px 10px;
   }
   .compact .banner-body {
-    font-size: 14px;
-  }
-  .compact .move-hint {
     font-size: 14px;
   }
 }
@@ -2773,4 +2759,67 @@ input:focus {
   .compact .top-bar .code-chip {
     padding-inline: 7px;
   }
+}
+
+/* ------------------------------------ no button bar: the table itself is tapped */
+
+.pile-tap {
+  cursor: pointer;
+}
+.pile-tap .card {
+  box-shadow: 0 0 0 3px var(--highlight), 0 0 18px rgba(240, 181, 69, 0.8);
+}
+.mini.usable {
+  outline: 2px solid var(--highlight);
+  box-shadow: 0 0 10px rgba(240, 181, 69, 0.9);
+}
+.ability-tag {
+  position: absolute;
+  left: 50%;
+  top: -15px;
+  transform: translateX(-50%);
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: var(--highlight);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+  z-index: 3;
+}
+.banner.cancels {
+  cursor: pointer;
+}
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 8px;
+}
+.banner-actions .btn {
+  text-shadow: none;
+  font-size: 15px;
+  min-height: 36px;
+  padding: 6px 14px;
+}
+.oval .middle:not(.choosing) .banner-actions .btn {
+  padding: 6px 10px;
+}
+.oval .middle.choosing .banner {
+  max-height: 100%;
+  overflow-y: auto;
+}
+.ability-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bottom {
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+/* The piles are what to tap now: they stay, whatever the room. */
+.compact .middle .piles.needed,
+.compact .oval .middle:is([data-fit="2"], [data-fit="3"]) .piles.needed {
+  display: flex;
 }
