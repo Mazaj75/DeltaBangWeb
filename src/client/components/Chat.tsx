@@ -7,7 +7,9 @@ import { MAX_CHAT_LENGTH, type ChatLine } from "../../shared/room";
 
 const PREVIEW_FOR = 5000;
 
-export function Chat({ lines, me, open, setOpen, seen, onSeen, onSay }: {
+export function Chat({ small, lines, me, open, setOpen, seen, onSeen, onSay }: {
+  /** The size of the other buttons in the bar. */
+  small: boolean;
   lines: ChatLine[];
   me: string;
   open: boolean;
@@ -53,7 +55,7 @@ export function Chat({ lines, me, open, setOpen, seen, onSeen, onSay }: {
 
   return (
     <>
-      <button className={`btn ghost small chat-button ${unread ? "unread" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className={`btn ghost ${small ? "small" : ""} chat-button ${unread ? "unread" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
         Chat{unread ? <span className="chat-count">{unread}</span> : null}
       </button>
       {createPortal(

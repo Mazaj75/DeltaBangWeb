@@ -238,6 +238,7 @@ export function App() {
 
   const chatBox = atTable ? (
     <Chat
+      small={screen === "table"}
       lines={chat}
       me={lobby.members.find((m) => m.id === lobby.you)?.name ?? ""}
       open={chatOpen}
