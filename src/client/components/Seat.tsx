@@ -16,7 +16,7 @@ export interface Callout {
   key: number;
 }
 
-export function Seat({ player, view, targetable, compact, phone = false, oval = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, style, hideRole = false }: {
+export function Seat({ player, view, targetable, compact, phone = false, oval = false, onTop = false, callout, onTarget, onTargetCard, onInspectCharacter, onInspectCard, style, hideRole = false }: {
   player: PublicPlayer;
   view: View;
   targetable: boolean;
@@ -25,6 +25,8 @@ export function Seat({ player, view, targetable, compact, phone = false, oval = 
   phone?: boolean;
   /** Phone, seats around a table: a small plate, the role on its corner. */
   oval?: boolean;
+  /** The plate at the head of that table. */
+  onTop?: boolean;
   callout?: Callout;
   onTarget: (seat: number) => void;
   /** Set while a card like Cat Balou is being aimed: a tap on a card in play picks that card. */
@@ -49,6 +51,7 @@ export function Seat({ player, view, targetable, compact, phone = false, oval = 
     targetable ? "targetable" : "",
     compact ? "compact" : "",
     oval ? "plate" : "",
+    onTop ? "on-top" : "",
   ].join(" ");
 
   const click = () => {

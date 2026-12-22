@@ -2569,11 +2569,10 @@ input:focus {
 .has-oval .table-area {
   padding: 4px 4px 2px;
   gap: 4px;
-  overflow: hidden;
+  overflow: hidden auto;
 }
 .compact .table-area > .oval {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 0;
   position: relative;
 }
 .oval .felt {
@@ -2595,7 +2594,7 @@ input:focus {
   border-radius: 8px;
 }
 .seat.plate.me {
-  width: 146px;
+  width: min(146px, calc(100% - 236px)); /* between the plates on the sides */
 }
 .seat.plate .seat-head {
   gap: 5px;
@@ -2682,9 +2681,9 @@ input:focus {
 }
 .oval .middle {
   position: absolute;
+  align-self: stretch; /* the whole height it is given */
   left: 122px;
   right: 122px;
-  bottom: 78px;
   width: auto;
   max-width: none;
   gap: 6px;
@@ -2755,4 +2754,20 @@ input:focus {
   border: 2px solid var(--highlight);
   background: rgba(20, 12, 6, 0.95);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7);
+}
+/* Not enough room (see middleRef in Table.tsx): first the last move goes, then the piles. */
+.oval .middle[data-fit]:not([data-fit="0"]) .last-move,
+.compact .oval .middle:is([data-fit="2"], [data-fit="3"]) .piles {
+  display: none;
+}
+.oval .middle[data-fit="3"] .banner {
+  max-height: 100%;
+  overflow: hidden;
+}
+.oval .middle[data-fit="3"] .banner-head {
+  font-size: 16px;
+}
+.compact .oval .middle[data-fit="3"] .banner-body {
+  font-size: 12px;
+  line-height: 1.1;
 }

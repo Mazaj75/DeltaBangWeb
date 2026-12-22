@@ -5,7 +5,7 @@
 //   pick card -> pick player (click their seat) -> (Panico!/Cat Balou/Rag Time/Can Can) pick which of their cards.
 // Tap the selected card again, press Escape or right-click to put it back.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as C from "../../shared/cards";
 import type { Card } from "../../shared/cards";
 import * as Ch from "../../shared/characters";
@@ -92,6 +92,32 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   const calloutKey = useRef(0);
   const areaRef = useRef<HTMLDivElement>(null);
   const wasOval = useRef(false);
+  const middleRef = useRef<HTMLDivElement>(null);
+  // The small table: the middle takes the room between the plates above and below it, whatever they
+  // hold, and leaves out the last move and then the piles when that is not enough.
+  useLayoutEffect(() => {
+    const el = middleRef.current;
+    if (!el) return;
+    const table = el.closest<HTMLElement>(".oval");
+    el.dataset.fit = "0";
+    if (!table) {
+      if (el.dataset.placed) el.style.top = el.style.bottom = "";
+      delete el.dataset.placed;
+      return;
+    }
+    const above = table.querySelector<HTMLElement>(".plate.on-top");
+    const own = table.querySelector<HTMLElement>(".plate.me");
+    const choosing = el.classList.contains("choosing");
+    el.dataset.placed = "1";
+    el.style.top = `${choosing ? 4 : above ? above.offsetTop + above.offsetHeight + 6 : 16}px`;
+    el.style.bottom = `${choosing ? 4 : own ? table.clientHeight - own.offsetTop + 6 : 16}px`;
+    const parts = [...el.children] as HTMLElement[];
+    for (let fit = 1; fit <= 3; fit++) {
+      const shown = parts.filter((c) => c.offsetHeight > 0);
+      if (shown.reduce((h, c) => h + c.offsetHeight, 6 * (shown.length - 1)) <= el.clientHeight) break;
+      el.dataset.fit = String(fit);
+    }
+  });
   const [area, setArea] = useState({ w: 900, h: 500 });
 
   const compact = size.w < 980 || size.h < 600;
@@ -570,7 +596,8 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
           if (!view.actions.some((a) => a.type === "gr_josh_use" || a.type === "feat_boast_place")) btn("End turn", () => doSend({ type: "end_turn" }), "primary");
         } else if (selectedTarget === -1) {
           // On a phone, buttons for every player would cover the cards to tap for Cat Balou and the like.
-          if (readyToAim && !(compact && aimsAtCards)) {
+          // Around the small table the players themselves are the buttons.
+          if (readyToAim && !wasOval.current && !(compact && aimsAtCards)) {
             for (const seat of targets) btn(`${name(seat)}${seat === mySeat ? " (you)" : ""} · distance ${players[seat].distance}`, () => onTarget(seat));
           }
           btn("Deselect", cancelSelection, "ghost");
@@ -664,9 +691,11 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   const perSide = Math.floor(others / 2);
   const oneOnTop = others % 2 === 1;
   const extras = (view.gold_rush ? 66 : 0) + (view.legends_on ? 34 : 0) + (view.train ? 80 : 0);
-  // Once they do, small changes (a line more below the table) don't move everyone about.
-  const ovalNeeds = Math.max(perSide * 88 + 64, (oneOnTop ? 112 : 16) + 178);
-  const oval = phone && size.w >= 350 && area.h - extras >= ovalNeeds - (wasOval.current ? 40 : 0);
+  // That goes by the size of the screen, so that a line or a button more below the table never moves
+  // everyone about; should it take too much, the table can be scrolled.
+  const plate = view.gold_rush || view.legends_on || view.armed ? 116 : 98; // with cards in play
+  const ovalMin = Math.max((perSide * plate + 70) / (perSide === 2 ? 0.86 : 1), (oneOnTop ? plate + 12 : 16) + 190);
+  const oval = phone && size.w >= 350 && size.h - 310 - extras >= ovalMin;
   wasOval.current = oval;
   /** The next player at the bottom left, up that side, over the top and down the right side. */
   const ovalPlace = (i: number): React.CSSProperties => {
@@ -697,6 +726,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         compact={compact}
         phone={phone}
         oval={oval}
+        onTop={oval && oneOnTop && i === perSide + 1}
         callout={callouts[p.seat]}
         onTarget={onSeatTapped}
         onTargetCard={readyToAim && aimsAtCards ? onSeatCardTapped : undefined}
@@ -759,13 +789,10 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   );
   // On the small table the middle is narrow: cards to pick from come up in front of it, and what
   // the expansions add goes above it.
-  const onTop = oneOnTop ? order[perSide + 1] : undefined;
-  const ovalTop = !onTop ? 16 : onTop.equipment.length > 0 || onTop.weapon ? 112 : 78;
-  const ovalRoom = area.h - extras - ovalTop - 78;
   const bigChoice = oval && !!status.cards?.length && !!status.playable;
   const middle = (
-    <div className={`middle ${bigChoice ? "choosing" : ""}`} style={oval ? { top: ovalTop } : middleStyle}>
-      {oval && ovalRoom < (view.draws.length ? 250 : 170) ? null : <div className="piles">
+    <div className={`middle ${bigChoice ? "choosing" : ""}`} style={middleStyle} ref={middleRef}>
+      <div className="piles">
         <CardBack width={compact ? 46 : 58} count={view.deck_count} label={`${view.deck_count} cards in the deck`} />
         {view.discard_top ? (
           <CardFace card={view.discard_top} width={compact ? 46 : 58} title={`Discard pile: ${cardName(view.discard_top.kind)}`} onClick={() => setPop({ kind: "card", card: view.discard_top!, seat: -1 })} />
@@ -775,7 +802,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         {view.events.map((e) => (
           <EventCard key={e.id} id={e.id} width={compact ? 46 : 58} onClick={() => setPop({ kind: "event", id: e.id })} />
         ))}
-      </div>}
+      </div>
       {oval ? null : trainEl}
       <div className={`banner mood-${status.mood}`} key={status.head + status.body}>
         <div className="banner-head">{status.head}</div>
@@ -848,7 +875,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
               {oval ? (
                 <>
                 {extras ? <div className="oval-extras">{trainEl}{goodsEl}</div> : null}
-                <div className="oval">
+                <div className="oval" style={{ minHeight: ovalMin }}>
                   <div className="felt" />
                   {seatEls}
                   {middle}
