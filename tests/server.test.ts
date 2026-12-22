@@ -226,3 +226,28 @@ test("chat reaches everyone at the table, as written, and is there for whoever c
   back.send({ t: "leave" });
   other.send({ t: "leave" });
 }, 20000);
+
+test("a page can ask whether the table it left is still there for it", async () => {
+  const ask = async (code: string, name = "Jakub", key = "") =>
+    ((await (await fetch(`http://localhost:${PORT}/table`, { method: "POST", body: JSON.stringify({ code, name, key }) })).json()) as { open: boolean }).open;
+  expect(await ask("ZZZZ")).toBe(false);
+  expect(((await (await fetch(`http://localhost:${PORT}/table`, { method: "POST", body: "nonsense" })).json()) as { open: boolean }).open).toBe(false);
+  const host = new Client();
+  await host.open();
+  host.send({ t: "create", name: "Jakub", key: "ask-host" });
+  const code = (await host.waitFor("lobby")).lobby.code;
+  const guest = new Client();
+  await guest.open();
+  guest.send({ t: "join", code, name: "Mathew", key: "ask-guest" });
+  await guest.waitFor("lobby");
+  guest.send({ t: "leave" });
+  await host.waitFor("lobby", (m) => m.lobby.members.length === 1);
+  expect(await ask(code, "Mathew")).toBe(true); // back to the lobby
+  host.send({ t: "start" });
+  await host.waitFor("view");
+  expect(await ask(code, "Mathew")).toBe(false); // started without them
+  expect(await ask(code, "Jakub", "ask-host")).toBe(true);
+  host.send({ t: "leave" });
+  await wait(200);
+  expect(await ask(code, "jakub")).toBe(true); // the seat they left
+}, 20000);

@@ -20,6 +20,23 @@ export function newId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** What a page asks at /table: is the table I was at still there for me? */
+export interface TableQuestion {
+  code: string;
+  name: string;
+  key: string;
+}
+
+export function readQuestion(text: string): TableQuestion {
+  let q: Partial<Record<keyof TableQuestion, unknown>> | null = null;
+  try {
+    q = JSON.parse(text.slice(0, 1024));
+  } catch {
+    /* an empty question */
+  }
+  return { code: String(q?.code ?? "").toUpperCase(), name: String(q?.name ?? ""), key: String(q?.key ?? "").slice(0, 64) };
+}
+
 export function noTable(code: string): ServerMessage {
   return { t: "closed", reason: `There is no table with the code ${code || "(empty)"}. Check the code and try again.` };
 }

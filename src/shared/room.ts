@@ -202,6 +202,14 @@ export class Room {
     return "";
   }
 
+  /** Whether someone who was here can come back: with their key, to a lobby with room, or to the seat they left. */
+  canReturn(rawName: string, key = ""): boolean {
+    if (this.closed) return false;
+    if (key && this.members.some((m) => m.key === key)) return true;
+    if (!this.state) return this.members.length < MAX_ROSTER;
+    return this.leftSeats.has(cleanName(rawName, 0).toLowerCase());
+  }
+
   /** The host changes how many seats there are and which sets are in. */
   changeSettings(memberId: string, seats: number, sets: string[]): string {
     if (memberId !== this.hostId) return "Only the host can change the table.";

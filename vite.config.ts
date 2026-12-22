@@ -45,5 +45,5 @@ export default defineConfig({
   plugins: [react(), appFiles()],
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
   build: { outDir: "../../dist/client", emptyOutDir: true, chunkSizeWarningLimit: 900 },
-  server: { port: 5173, proxy: { "/ws": { target: "ws://localhost:8080", ws: true } } },
+  server: { port: 5173, proxy: { "/ws": { target: "ws://localhost:8080", ws: true }, "/table": "http://localhost:8080" } },
 });

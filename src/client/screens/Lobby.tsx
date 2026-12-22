@@ -47,7 +47,6 @@ export function Lobby({ lobby, chat, onSettings, onStart, onLeave, error }: {
       <div className="menu-backdrop" />
       <header className="lobby-bar">
         <h1 className="title small">DELTA BANG</h1>
-        {chat}
         <button className="btn ghost" onClick={() => setRules(true)}>How to play</button>
         <button className="btn ghost" onClick={onLeave}>Leave</button>
       </header>
@@ -102,6 +101,7 @@ export function Lobby({ lobby, chat, onSettings, onStart, onLeave, error }: {
             ) : (
               <p>Waiting for {lobby.members.find((m) => m.id === lobby.host)?.name ?? "the host"} to start the game.</p>
             )}
+            {chat}
           </div>
         </section>
       </main>

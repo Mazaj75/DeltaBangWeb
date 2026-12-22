@@ -7,7 +7,7 @@
 // survives a restart or an update. The site itself stays where it is (GitHub Pages).
 
 import { DurableObject } from "cloudflare:workers";
-import { newCode, newId, noTable, TableHost } from "../shared/host";
+import { newCode, newId, noTable, readQuestion, TableHost } from "../shared/host";
 import { EMPTY_GRACE } from "../shared/room";
 
 interface Env {
@@ -24,6 +24,11 @@ export default {
     const url = new URL(request.url);
     const sites = env.SITES.split(",").map((s) => s.trim()).filter(Boolean);
     if (url.pathname === "/health") return Response.json({ ok: true });
+    if (url.pathname === "/table" && request.method === "POST") {
+      const { code, name, key } = readQuestion(await request.text());
+      const open = /^[A-Z]{4}$/.test(code) && (await env.TABLES.getByName(code).canReturn(name, key));
+      return Response.json({ open }, { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+    }
     if (url.pathname !== "/ws") return Response.redirect(sites[0], 302);
     if (request.headers.get("Upgrade") !== "websocket") return new Response("This address is for the game.", { status: 426 });
     const origin = request.headers.get("Origin") ?? "";
@@ -88,6 +93,10 @@ export class Table extends DurableObject<Env> {
     host.room.emptyGrace = 0; // see alarm()
     this.host = host;
     return host;
+  }
+
+  canReturn(name: string, key: string): boolean {
+    return this.host?.room.canReturn(name, key) ?? false;
   }
 
   async fetch(request: Request): Promise<Response> {

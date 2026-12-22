@@ -2,7 +2,7 @@
 // it (or a click or a key) shrinks it into its place at the top and brings in the
 // rest. Then: your name, and how to play: against bots, or online with friends.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as C from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import { GameState } from "../../shared/game";
@@ -40,6 +40,13 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   const [opened, setOpened] = useState(introSeen || !!joinCode || online);
   const [tab, setTab] = useState<"bots" | "online">(joinCode || online ? "online" : "bots");
   const [code, setCode] = useState(joinCode || lastCode);
+  // The code of the table they were at is filled in for as long as the table is there.
+  const filled = useRef(lastCode);
+  useEffect(() => {
+    const before = filled.current;
+    filled.current = lastCode;
+    if (before !== lastCode) setCode((c) => (c === before ? lastCode : c));
+  }, [lastCode]);
   const [rules, setRules] = useState(false);
   const app = useInstall();
   const [installHelp, setInstallHelp] = useState(false);

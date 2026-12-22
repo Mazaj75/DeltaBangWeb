@@ -2209,11 +2209,8 @@ input:focus {
   display: block;
   font-size: 14px;
 }
-.lobby-start .btn {
-  width: 100%;
-}
-.lobby-start p {
-  margin: 0 0 8px;
+.lobby-start > p {
+  margin: 0;
 }
 
 @media (max-height: 780px) and (min-width: 800px) {
@@ -2345,30 +2342,68 @@ input:focus {
 
 /* -------------------------------------------------------------------- chat */
 
-.chat-button.unread {
-  border-color: var(--highlight);
-  color: var(--highlight);
+/* A round button at the bottom right: of the table in a game, just above the hand and the
+   buttons to play with, and of the page in the lobby. */
+.table-main {
+  position: relative;
+}
+.chat-button {
+  position: absolute;
+  z-index: 30;
+  right: 12px;
+  bottom: 10px;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid #b97a22;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.chat-button:hover {
+  background: #efaa48;
+}
+.chat-button svg {
+  width: 27px;
+  height: 27px;
+  margin-top: 2px;
+  fill: currentColor;
+}
+.chat-button circle {
+  fill: var(--accent);
 }
 .chat-count {
-  display: inline-block;
-  min-width: 18px;
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 9px;
-  background: var(--highlight);
-  color: var(--ink);
-  font-size: 12px;
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 21px;
+  padding: 2px 5px;
+  border-radius: 11px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 13px;
+  line-height: 17px;
   text-align: center;
-  text-shadow: none;
+}
+.table-main:has(.chat-button) .gossip {
+  padding-bottom: 64px;
+}
+/* Seats in rows: the last one can be scrolled clear of the button. */
+.compact .table-main:has(.chat-button) .seat-grid:not(.ring) {
+  padding-bottom: 60px;
 }
 .chat-panel {
-  position: fixed;
-  z-index: 45; /* above the table, below the pop-ups */
+  position: absolute;
+  z-index: 31; /* above the table, below the pop-ups */
   /* Over the gossip on the right: the table, the hand and the buttons stay free. */
-  top: 50px;
   right: 6px;
+  bottom: 66px;
   width: 288px;
-  height: min(420px, calc(100dvh - 300px));
+  height: min(420px, calc(100% - 74px));
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -2421,12 +2456,13 @@ input:focus {
   min-width: 0;
   font-size: 16px; /* smaller makes iPhones zoom in */
 }
+/* A new message comes out of the button. */
 .chat-preview {
-  position: fixed;
-  z-index: 45;
-  top: 56px;
-  right: 12px;
-  max-width: min(340px, calc(100vw - 24px));
+  position: absolute;
+  z-index: 30;
+  right: 68px;
+  bottom: 16px;
+  max-width: min(320px, calc(100vw - 84px));
   padding: 8px 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2437,43 +2473,93 @@ input:focus {
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
   pointer-events: none; /* never in the way of a tap */
 }
-/* In the lobby the start button is on the right. */
-body:has(.lobby) .chat-panel {
-  top: auto;
-  bottom: 12px;
-  left: 12px;
+
+/* In the lobby the button stands next to the start button. */
+.lobby-setup {
+  position: relative;
+}
+.lobby-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.lobby-start > .btn,
+.lobby-start > p {
+  flex: 1;
+}
+.lobby-start > .status {
+  flex-basis: 100%;
+}
+.lobby .chat-button {
+  position: relative;
+  flex: none;
   right: auto;
-  width: 320px;
+  bottom: auto;
+}
+.lobby .chat-preview {
+  right: 0;
+  bottom: 60px;
+}
+/* Beside the settings, so that the host can still start the game. */
+.lobby .chat-panel {
+  right: calc(100% + 14px);
+  bottom: 0;
+  height: 270px;
+}
+@media (max-width: 799px) {
+  /* The start bar is stuck to the bottom of the screen. */
+  .lobby .chat-preview,
+  .lobby .chat-panel {
+    right: 14px;
+    bottom: calc(100% + 10px);
+  }
 }
 @media (max-width: 699px) {
+  .chat-button {
+    right: 8px;
+    bottom: 8px;
+  }
+  .chat-preview {
+    right: 62px;
+    bottom: 14px;
+  }
   /* At the top: the phone's keyboard covers the bottom. */
   .chat-panel,
-  body:has(.lobby) .chat-panel {
+  .lobby .chat-panel {
+    position: fixed;
     top: 80px;
     bottom: auto;
-    height: min(320px, 42dvh);
     left: 8px;
     right: 8px;
     width: auto;
+    height: min(320px, 42dvh);
   }
 }
-@media (max-width: 480px) {
-  /* Room for all the buttons; the note on the table says where you are. */
-  .lobby-bar {
-    justify-content: flex-end;
-  }
-  .lobby-bar .title {
-    display: none;
-  }
-}
+
 .lobby-bar .btn {
   width: 128px;
   padding-inline: 4px;
   white-space: nowrap;
 }
 @media (max-width: 480px) {
+  .lobby-bar .title {
+    flex: none;
+  }
   .lobby-bar .btn {
     flex: 1;
     width: 0;
+  }
+}
+@media (max-width: 379px) {
+  .lobby-bar .title {
+    display: none;
+  }
+}
+@media (max-width: 379px) {
+  .chat-button {
+    width: 42px;
+    height: 42px;
+    right: 4px;
   }
 }

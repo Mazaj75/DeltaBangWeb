@@ -64,6 +64,18 @@ export function serverUrl(): string {
   return `${scheme}://${location.host}/ws`;
 }
 
+/** Whether the seat can still be gone back to; null when the server can't be asked right now. */
+export async function seatWaits(seat: Seat): Promise<boolean | null> {
+  try {
+    const url = new URL(serverUrl().replace(/^ws/, "http"));
+    url.pathname = "/table";
+    const answer = await fetch(url, { method: "POST", body: JSON.stringify(seat), signal: AbortSignal.timeout(8000) });
+    return answer.ok ? ((await answer.json()) as { open: boolean }).open : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether this copy of the site can play online: a static build needs VITE_SERVER_URL. */
 export const ONLINE_AVAILABLE = !import.meta.env.VITE_STATIC_SITE || !!import.meta.env.VITE_SERVER_URL;
 

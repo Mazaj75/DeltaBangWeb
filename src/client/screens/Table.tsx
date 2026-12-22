@@ -789,7 +789,6 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         ))}
         <span className="spacer" />
         {online && tableCode ? <span className="code-chip" title="Table code">Table {tableCode}</span> : null}
-        {chat}
         {compact ? <button className="btn ghost small" onClick={() => setPop({ kind: "log" })}>Log</button> : null}
         <button className="btn ghost small" onClick={() => setPop({ kind: "rules" })}>Rules</button>
         <button className="btn ghost small" onClick={() => setHideRole((h) => !h)} title="Hide your role from people looking at your screen">{hideRole ? (size.w < 640 ? "Role" : "Show role") : size.w < 640 ? "Hide" : "Hide role"}</button>
@@ -822,6 +821,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
             <LogList lines={history} players={players.map((p) => p.name)} myName={me.name} />
           </aside>
         ) : null}
+        {chat}
       </div>
 
       <footer className="bottom">

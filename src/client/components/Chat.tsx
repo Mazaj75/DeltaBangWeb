@@ -1,15 +1,12 @@
-// The chat of an online table: a button for the top bar and the panel it opens. The panel is not
+// The chat of an online table: a round button at the bottom right and the panel it opens. The panel is not
 // a pop-up: the game goes on beside it. While it is closed, a new message shows for a moment.
 
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { MAX_CHAT_LENGTH, type ChatLine } from "../../shared/room";
 
 const PREVIEW_FOR = 5000;
 
-export function Chat({ small, lines, me, open, setOpen, seen, onSeen, onSay }: {
-  /** The size of the other buttons in the bar. */
-  small: boolean;
+export function Chat({ lines, me, open, setOpen, seen, onSeen, onSay }: {
   lines: ChatLine[];
   me: string;
   open: boolean;
@@ -55,11 +52,14 @@ export function Chat({ small, lines, me, open, setOpen, seen, onSeen, onSay }: {
 
   return (
     <>
-      <button className={`btn ghost ${small ? "small" : ""} chat-button ${unread ? "unread" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-        Chat{unread ? <span className="chat-count">{unread}</span> : null}
+      <button className={`chat-button ${unread ? "unread" : ""}`} aria-label={unread ? `Chat, ${unread} new` : "Chat"} title="Chat" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 3.5h14A2.5 2.5 0 0 1 21.5 6v8.500A2.5 2.5 0 0 1 19 17h-7.500L6.5 21.300V17H5a2.5 2.5 0 0 1-2.5-2.500V6A2.5 2.5 0 0 1 5 3.500z" />
+          <circle cx="8" cy="10.3" r="1.3" /><circle cx="12" cy="10.3" r="1.3" /><circle cx="16" cy="10.3" r="1.3" />
+        </svg>
+        {unread ? <span className="chat-count">{unread}</span> : null}
       </button>
-      {createPortal(
-        open ? (
+      {open ? (
           <section
             className="chat-panel"
             aria-label="Chat"
@@ -91,9 +91,7 @@ export function Chat({ small, lines, me, open, setOpen, seen, onSeen, onSay }: {
           </section>
         ) : preview ? (
           <div className="chat-preview" role="status"><b>{preview.name}</b> {preview.text}</div>
-        ) : null,
-        document.body,
-      )}
+        ) : null}
     </>
   );
 }

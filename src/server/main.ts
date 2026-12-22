@@ -10,7 +10,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { newCode, newId, noTable, TableHost } from "../shared/host";
+import { newCode, newId, noTable, readQuestion, TableHost } from "../shared/host";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -51,6 +51,14 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<v
   if (url.pathname === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, rooms: tables.size }));
+    return;
+  }
+  if (url.pathname === "/table" && req.method === "POST") {
+    let text = "";
+    for await (const chunk of req) if (text.length < 1024) text += chunk;
+    const { code, name, key } = readQuestion(text);
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify({ open: tables.get(code)?.room.canReturn(name, key) ?? false }));
     return;
   }
   let path = decodeURIComponent(url.pathname);

@@ -5,7 +5,7 @@ import { Chat } from "./components/Chat";
 import { CardZoom } from "./components/CardZoom";
 import type { View } from "../shared/game";
 import type { ChatLine, LobbyInfo, ServerMessage } from "../shared/room";
-import { OfflineConn, OnlineConn, type Conn, type Seat } from "./conn";
+import { OfflineConn, ONLINE_AVAILABLE, OnlineConn, seatWaits, type Conn, type Seat } from "./conn";
 import { Lobby } from "./screens/Lobby";
 import { Menu, type OfflineSettings } from "./screens/Menu";
 import { Table } from "./screens/Table";
@@ -17,6 +17,8 @@ const ACTIVE_KEY = "db.active";
 /** The same for the whole browser: the tab may have been closed. */
 const LAST_KEY = "db.last";
 const LAST_FOR = 30 * 60_000;
+/** How often the menu asks whether that table is still there. */
+const ASK_EVERY = 10_000;
 
 function readSeat(store: Storage, key: string): (Seat & { at?: number }) | null {
   const seat = JSON.parse(store.getItem(key) ?? "null");
@@ -81,6 +83,8 @@ export function App() {
   /** The newest line they have seen. */
   const [chatSeen, setChatSeen] = useState(0);
   const [last, setLast] = useState<Seat | null>(() => (loadActive() ? null : loadLast()));
+  /** Whether that table is still there: null until the server has said so. */
+  const [lastOpen, setLastOpen] = useState<boolean | null>(null);
   const [linkUp, setLinkUp] = useState(true);
   /** The table of the invite link this page was opened with, until they have been there. */
   const [joinCode, setJoinCode] = useState(() => new URLSearchParams(location.search).get("table")?.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) ?? "");
@@ -147,6 +151,7 @@ export function App() {
           conn.current = null;
           setLinkUp(true);
           clearChat();
+          setLast(null);
           setLobby(null);
           setView(null);
           setScreen("menu");
@@ -223,6 +228,33 @@ export function App() {
     goOnline(active, `Going back to table ${active.code}…`);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The way back disappears with the table: it is deleted a while after everyone has left.
+  useEffect(() => {
+    if (!last || screen !== "menu" || !ONLINE_AVAILABLE) return;
+    let over = false;
+    const ask = async () => {
+      if (document.visibilityState !== "visible") return;
+      const waits = await seatWaits(last);
+      if (over || waits === null) return;
+      setLastOpen(waits);
+      if (waits) return;
+      setLast(null);
+      try {
+        localStorage.removeItem(LAST_KEY);
+      } catch {
+        /* private mode */
+      }
+    };
+    void ask();
+    const timer = setInterval(ask, ASK_EVERY);
+    document.addEventListener("visibilitychange", ask);
+    return () => {
+      over = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", ask);
+    };
+  }, [last, screen]);
+
   const leave = () => {
     const seat = loadActive();
     saveActive(null);
@@ -230,6 +262,7 @@ export function App() {
     const back = seat && view?.phase !== "game_over" ? seat : null;
     if (back) keepLast(back);
     setLast(back);
+    setLastOpen(back ? true : null);
     conn.current?.close();
     setLinkUp(true);
     reset();
@@ -238,7 +271,6 @@ export function App() {
 
   const chatBox = atTable ? (
     <Chat
-      small={screen === "table"}
       lines={chat}
       me={lobby.members.find((m) => m.id === lobby.you)?.name ?? ""}
       open={chatOpen}
@@ -262,8 +294,8 @@ export function App() {
           status={status}
           joinCode={joinCode}
           online={wasOnline}
-          lastCode={last?.code ?? ""}
-          rejoin={last && !status ? (
+          lastCode={lastOpen ? last?.code ?? "" : ""}
+          rejoin={last && lastOpen && !status ? (
             <div className="rejoin-bar">
               <span>Back to table {last.code} as {last.name}?</span>
               <button className="btn primary" onClick={() => goOnline(last, `Going back to table ${last.code}…`)}>Rejoin</button>
