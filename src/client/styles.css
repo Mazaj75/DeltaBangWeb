@@ -624,54 +624,6 @@ input:focus {
 
 /* ------------------------------------------------------------------- lobby */
 
-.lobby-card {
-  max-width: 520px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 18px;
-}
-
-.code-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.big-code {
-  font-family: "Alfa Slab One", Georgia, serif;
-  font-size: 54px;
-  letter-spacing: 0.18em;
-  color: var(--highlight);
-  user-select: text;
-}
-
-.members {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.members li {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  background: rgba(0, 0, 0, 0.15);
-  padding: 6px 10px;
-  border-radius: var(--radius);
-}
-
-.how-to {
-  margin: 0;
-  padding-left: 20px;
-  color: var(--muted);
-  font-size: 14px;
-}
-
 .loading {
   height: 100%;
   display: grid;
@@ -2073,16 +2025,273 @@ input:focus {
   }
 }
 
-/* Online: inviting, joining, and a lost connection */
-.qr {
-  width: 150px;
-  height: 150px;
-  border-radius: 6px;
-  margin-top: 6px;
+/* The lobby: the table with everyone around it, and the invite on the felt */
+.lobby {
+  padding: 0;
+  align-items: stretch;
+}
+.lobby-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+}
+.lobby-bar .title {
+  margin: 0 auto 0 0;
+  font-size: 32px;
+  text-shadow: 0 3px 0 #5a1a10;
+}
+.lobby-room {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 40px;
+  align-items: center;
+  width: 100%;
+  max-width: 1340px;
+  margin: 0 auto;
+  padding: 8px 32px 28px;
+}
+.lobby-table {
+  position: relative;
+  /* The seats reach over the rim. */
+  margin: 34px 76px;
+  height: min(600px, calc(100vh - 170px));
+  min-height: 430px;
+  display: grid;
+  place-items: center;
+}
+.lobby-felt {
+  position: absolute;
+  inset: 0;
+  border: 14px solid var(--wood);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 42%, #356650, var(--felt) 55%, var(--felt-dark));
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.45), 0 14px 34px rgba(0, 0, 0, 0.5);
 }
 .invite-note {
-  text-align: center;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 14px 22px;
+  align-items: center;
+  max-width: 400px;
+  padding: 20px 22px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  transform: rotate(-1.2deg);
 }
+.invite-words p {
+  margin: 0;
+}
+.invite-words .invite-how {
+  max-width: 200px;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+.big-code {
+  display: block;
+  font-family: "Alfa Slab One", Georgia, serif;
+  font-weight: 400;
+  font-size: 50px;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  color: var(--title-red);
+  text-shadow: none;
+  user-select: text;
+}
+.qr {
+  display: block;
+  width: 132px;
+  height: 132px;
+  fill: #1b0f07;
+}
+.invite-buttons {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+}
+.invite-buttons .btn {
+  flex: 1;
+  white-space: nowrap;
+}
+.lobby-seats {
+  position: absolute;
+  inset: 0;
+  display: block;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+.lobby-seats .lobby-seat {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  transform: translate(-50%, -50%);
+  width: 152px;
+  min-height: 50px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  text-align: center;
+  background: var(--seat);
+  color: var(--ink);
+  border: 2px solid var(--seat-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+}
+.lobby-seat b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lobby-seat span {
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+.lobby-seats .lobby-seat.me {
+  border-color: var(--highlight);
+}
+.lobby-seat.away {
+  opacity: 0.6;
+}
+.lobby-seats .lobby-seat.bot {
+  background: #2b1c12;
+  color: var(--muted);
+  border: 2px dashed #6a4c33;
+  box-shadow: none;
+}
+.lobby-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lobby-setup .seats {
+  margin: 0;
+}
+.lobby-setup .seats .btn {
+  width: 38px;
+  min-height: 38px;
+  font-size: 18px;
+}
+.lobby-setup .sets {
+  padding: 4px 14px 8px;
+}
+.lobby-setup .check {
+  padding: 5px 0;
+  line-height: 1.25;
+}
+.lobby-setup .check .muted {
+  display: block;
+  font-size: 14px;
+}
+.lobby-start .btn {
+  width: 100%;
+}
+.lobby-start p {
+  margin: 0 0 8px;
+}
+
+@media (max-height: 780px) and (min-width: 800px) {
+  .lobby-setup {
+    gap: 8px;
+  }
+  .lobby-setup .check {
+    padding: 1px 0;
+    line-height: 1.15;
+  }
+}
+
+/* Too narrow for an oval with everyone around it: a square table, with the seats under the note. */
+@media (max-width: 1199px) {
+  .lobby-room {
+    align-items: start;
+    gap: 24px;
+    max-width: 1000px;
+    padding: 8px 24px 24px;
+  }
+  .lobby-table {
+    display: block;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 26px 22px 22px;
+  }
+  .lobby-felt {
+    border-width: 9px;
+    border-radius: 26px;
+  }
+  .invite-note {
+    grid-template-columns: 1fr auto;
+    max-width: none;
+  }
+  .lobby-seats {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 18px;
+    width: 100%;
+  }
+  .lobby-seats .lobby-seat {
+    position: static;
+    transform: none;
+    width: auto;
+    min-width: 0;
+  }
+}
+@media (max-width: 799px) {
+  .lobby-bar {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .lobby-bar .title {
+    font-size: 21px;
+    white-space: nowrap;
+  }
+  .lobby-bar .btn {
+    padding: 8px 10px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .lobby-room {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    max-width: 560px;
+    padding: 4px 14px 0;
+  }
+  .lobby-table {
+    padding: 22px 18px 18px;
+  }
+  .invite-note {
+    gap: 12px;
+    padding: 14px;
+  }
+  .big-code {
+    font-size: 40px;
+  }
+  .qr {
+    width: 112px;
+    height: 112px;
+  }
+  .invite-buttons {
+    flex-wrap: wrap;
+  }
+  .lobby-start {
+    position: sticky;
+    bottom: 0;
+    margin: 0 -14px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+    background: var(--top-bar);
+    border-top: 1px solid #5a4330;
+  }
+}
+
+/* Online: joining, and a lost connection */
 .tab-page.invite {
   display: flex;
   flex-direction: column;

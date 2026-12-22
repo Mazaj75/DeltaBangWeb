@@ -8,6 +8,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { newCode, newId, noTable, TableHost } from "../shared/host";
+import { EMPTY_GRACE } from "../shared/room";
 
 interface Env {
   TABLES: DurableObjectNamespace<Table>;
@@ -17,8 +18,6 @@ interface Env {
 
 /** Saves go out at once, but no closer together than this (the free plan counts them). */
 const SAVE_EVERY = 1_000;
-/** A table with nobody connected is thrown away after this long. */
-const KEEP_EMPTY = 30 * 60_000;
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -115,7 +114,9 @@ export class Table extends DurableObject<Env> {
     const first = this.host!.sockets.size === 0;
     this.host!.sockets.set(id, ws);
     this.host!.receive(id, data);
-    if (this.host && first) await this.ctx.storage.deleteAlarm();
+    // The last one left, or someone was turned away from a table that is waiting.
+    if (this.host?.sockets.size === 0) await this.empty();
+    else if (this.host && first) await this.ctx.storage.deleteAlarm();
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
@@ -130,10 +131,13 @@ export class Table extends DurableObject<Env> {
     const id = idOf(ws);
     if (!this.host || !id || !this.host.sockets.has(id)) return;
     this.host.lost(id);
-    if (this.host && this.host.sockets.size === 0) {
-      await this.save();
-      await this.ctx.storage.setAlarm(Date.now() + KEEP_EMPTY);
-    }
+    if (this.host?.sockets.size === 0) await this.empty();
+  }
+
+  /** Nobody is here: the table is paused, and deleted by alarm() unless someone comes back. */
+  private async empty(): Promise<void> {
+    await this.save();
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + EMPTY_GRACE);
   }
 
   /** Nobody has come back. */

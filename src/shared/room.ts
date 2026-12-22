@@ -9,7 +9,7 @@
 // the bot brain. A lost connection is not the same as leaving: the seat is kept for a
 // moment, and the page comes back to it by itself with the secret key it joined with.
 // After that a bot plays the seat, until someone joins again with the same name.
-// With nobody connected at all, the game waits.
+// With nobody at the table at all, the game is paused, and deleted if nobody comes back.
 
 import { GameState, Phase, type Action, type View } from "./game";
 import { chooseAction, botPick } from "./bot";
@@ -48,8 +48,8 @@ export const PICK_TIMEOUT = 30_000;
 /** How long a seat waits for a lost connection before a bot takes it, and a place in the lobby. */
 export const DROP_GRACE = 20_000;
 export const LOBBY_GRACE = 90_000;
-/** How long a table with nobody connected is kept. */
-export const EMPTY_GRACE = 30 * 60_000;
+/** With nobody at the table the game is paused, and after this long the table is deleted. */
+export const EMPTY_GRACE = 5 * 60_000;
 export const BOT_NAMES = ["Dusty", "Rattler", "Jinx", "Mesa", "Corky", "Hatch", "Pike"];
 
 export interface Member {
@@ -345,10 +345,6 @@ export class Room {
       }
     }
     if (this.hostId === memberId) this.hostId = (this.members.find((m) => m.connected) ?? this.members[0])?.id ?? "";
-    if (this.members.length === 0) {
-      this.close("Everyone left.");
-      return;
-    }
     this.wake();
     this.broadcastLobby();
   }

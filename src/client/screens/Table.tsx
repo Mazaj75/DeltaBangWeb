@@ -889,7 +889,7 @@ export function Table({ view, send, onLeave, onAgain, error, tableCode, online }
         <Overlay title="Leave the table?" onClose={() => setPop(null)} width={440}>
           <p>
             {online
-              ? "A bot takes your seat. Join the same table again with the same name to get it back."
+              ? "A bot takes your seat. Join the same table again with the same name to get it back. If everyone leaves, the game is paused for 5 minutes and then deleted."
               : "The game against the bots ends."}
           </p>
           <div className="row-end">

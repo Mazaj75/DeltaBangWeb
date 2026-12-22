@@ -37,11 +37,18 @@ function loadLast(): Seat | null {
     return null;
   }
 }
+function keepLast(seat: Seat): void {
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify({ ...seat, at: Date.now() }));
+  } catch {
+    /* private mode */
+  }
+}
 function saveActive(active: Seat | null): void {
   try {
     if (active) {
       sessionStorage.setItem(ACTIVE_KEY, JSON.stringify(active));
-      localStorage.setItem(LAST_KEY, JSON.stringify({ ...active, at: Date.now() }));
+      keepLast(active);
     } else {
       sessionStorage.removeItem(ACTIVE_KEY);
       localStorage.removeItem(LAST_KEY);
@@ -196,8 +203,12 @@ export function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leave = () => {
+    const seat = loadActive();
     saveActive(null);
-    setLast(null);
+    // The seat stays free for a while: offer the way back, in case it was a mistake.
+    const back = seat && view?.phase !== "game_over" ? seat : null;
+    if (back) keepLast(back);
+    setLast(back);
     conn.current?.close();
     setLinkUp(true);
     reset();
