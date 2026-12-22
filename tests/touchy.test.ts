@@ -104,8 +104,8 @@ test("bots walking out at any moment never break a game, whatever is in it", () 
     for (let k = 0; !s.isOver(); k++) {
       if (k > 8000) throw new Error("no end");
       if (k % 60 === 30 && s.canQuit()) {
-        const alive = s.players.filter((p) => p.alive);
-        const p = alive[(g + k) % alive.length];
+        const here = s.players.filter((p) => !p.gone);
+        const p = here[(g + k) % here.length];
         expect(s.applyAction(p.seat, { type: "quit" })).toBe("");
         gone.add(p.seat);
         quits++;
@@ -120,3 +120,23 @@ test("bots walking out at any moment never break a game, whatever is in it", () 
   }
   expect(quits).toBeGreaterThan(300);
 }, 60000);
+
+test("a bot that is out already can walk out too: only its place goes", () => {
+  const { c, chat, room, s, me } = botGame();
+  const dead = s.players.find((p) => p.seat !== me && p.role !== R.WARDEN)!;
+  // Everyone else has gone already, so it can only be this one.
+  for (const p of s.players) if (p.seat !== me && p !== dead) p.gone = true;
+  dead.alive = false;
+  dead.hp = 0;
+  s.phase = Phase.PLAY;
+  const alive = s.aliveCount();
+  for (let i = 0; i < 5; i++) {
+    room.say("me", "hi");
+    c.run(5000);
+  }
+  expect(chat.filter((l) => l.text === BOT_GOODBYE)).toHaveLength(1);
+  expect(dead.gone).toBe(true);
+  expect(s.aliveCount()).toBe(alive);
+  expect(s.isOver()).toBe(false);
+  expect(s.logLines.some((l) => l.includes("is out!"))).toBe(false);
+});

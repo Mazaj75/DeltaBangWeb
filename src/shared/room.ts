@@ -320,7 +320,7 @@ export class Room {
     if (!fedUp) return;
     this.timers.set(() => {
       if (!playing()) return;
-      const able = state.players.filter((p) => this.seatOwners[p.seat] === "" && p.alive && !this.leaving.includes(p.seat));
+      const able = state.players.filter((p) => this.seatOwners[p.seat] === "" && !p.gone && !this.leaving.includes(p.seat));
       if (able.length === 0) return;
       const seat = able[Math.floor(Math.random() * able.length)].seat;
       say(seat, BOT_GOODBYE);

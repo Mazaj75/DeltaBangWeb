@@ -3031,11 +3031,12 @@ export class GameState {
   /** A bot gives up and leaves the table for good: its character is out, and its place goes. */
   private quit(seat: number): string {
     const p = this.players[seat];
-    if (!p?.alive || p.gone || this.humanSeats.includes(seat)) return "You can't do that.";
+    if (!p || p.gone || this.humanSeats.includes(seat)) return "You can't do that.";
     if (!this.canQuit()) return "Not in the middle of something.";
     p.gone = true;
     p.ghost = "";
     this.addLog(`${p.name} has had enough and leaves the game.`);
+    if (!p.alive) return ""; // Out already: only their place goes.
     const first = this.firstOut;
     this.eliminate(p, -1);
     this.firstOut = first; // The Dead Man is someone who can come back.
