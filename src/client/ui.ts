@@ -43,28 +43,45 @@ export const cleanText = (text: string) => text.replaceAll(" (bot)", "");
 export const cardName = C.displayName;
 export const characterName = Ch.displayName;
 
-/** Short card wording for the pop-ups. Mustang and Mirino are the lines printed on the cards;
- *  the rest is cut from the official rulebook text in data_cards.ts (BANG! itself has only
- *  symbols on the card, so it uses the wording of those symbols). */
+/** What each card does, short: the line printed on the real card where there is one, with its
+ *  symbols put into words; other cards have only symbols, so just those in words. */
 const SHORT_TEXT: Record<string, string> = {
-  [C.SHOT]: "A BANG! to any one player at a reachable distance.",
-  [C.DODGE]: "If you are hit by a BANG! you may immediately play a Mancato! to cancel the shot.",
-  [C.TONIC]: "This card lets you regain one life point. Birra has no effect if there are only 2 players left in the game.",
-  [C.SALOON]: "All players in play regain one life point.",
-  [C.STAGECOACH]: "Draw two cards from the top of the deck.",
-  [C.WAGON]: "Draw three cards from the top of the deck.",
+  [C.SHOT]: "A BANG! to any one player at a reachable distance. Only one BANG! card per turn.",
+  [C.DODGE]: "Cancels a BANG! aimed at you.",
+  [C.TONIC]: "Regain 1 life point. Also out of turn, when you lose your last life point. No effect with only 2 players left.",
+  [C.SALOON]: "All players regain 1 life point.",
+  [C.STAGECOACH]: "Draw 2 cards.",
+  [C.WAGON]: "Draw 3 cards.",
   [C.HEIST]: "Draw a card from a player at distance 1.",
-  [C.SABOTAGE]: "Force any one player to discard a card, regardless of the distance.",
-  [C.STANDOFF]: "Challenge any other player, regardless of the distance. The first player failing to discard a BANG! card loses one life point.",
-  [C.STAMPEDE]: "Each player, excluding the one who played this card, may discard a BANG! card, or lose one life point.",
-  [C.VOLLEY]: "Shoots a BANG! to all the other players, regardless of the distance.",
-  [C.EMPORIO]: "Turn as many cards from the deck face up as the players still playing. Starting with you, each player chooses one of those cards.",
+  [C.SABOTAGE]: "Any one player discards a card.",
+  [C.STANDOFF]: "A target player discards a BANG!, then you, etc. First player failing to discard a BANG! loses 1 life point.",
+  [C.STAMPEDE]: "All other players discard a BANG! or lose 1 life point.",
+  [C.VOLLEY]: "A BANG! to all other players.",
+  [C.EMPORIO]: "Reveal as many cards as players. Each player draws one.",
   [C.MUSTANG]: "Others view you at distance +1.",
   [C.SCOPE]: "You view others at distance -1.",
-  [C.BARREL]: "\"Draw!\" when you are the target of a BANG!: if you draw a Heart card, the shot misses you.",
-  [C.DYNAMITE]: "When you start your next turn, \"draw!\": on Spades between 2 and 9, lose 3 life points. Otherwise, pass the Dynamite to the player on your left.",
-  [C.JAIL]: "\"Draw!\" before the beginning of your turn: if you draw a Heart card, you escape from jail. Otherwise discard the Jail and skip your turn. Jail cannot be played on the Sheriff.",
-  [C.REPEATER]: "You may play any number of BANG! cards during your turn.",
+  [C.BARREL]: "\"Draw!\" when you are the target of a BANG!. On a Heart: missed.",
+  [C.DYNAMITE]: "\"Draw!\" at the start of your turn. On 2-9 of Spades: lose 3 life points. Else pass the Dynamite on your left.",
+  [C.JAIL]: "\"Draw!\" at the start of your turn. On a Heart: discard the Jail, play normally. Else discard the Jail and skip your turn. Not on the Sheriff.",
+  [C.REPEATER]: "You can play any number of BANG!",
+  // Green cards wait in front of you until your next turn.
+  [C.SOMBRERO]: "From your next turn: discard it as a Mancato!",
+  [C.TEN_GALLON_HAT]: "From your next turn: discard it as a Mancato!",
+  [C.IRON_PLATE]: "From your next turn: discard it as a Mancato!",
+  [C.BIBLE]: "From your next turn: discard it as a Mancato! and draw a card.",
+  [C.CANTEEN]: "From your next turn: discard it to regain 1 life point. Not out of turn.",
+  [C.DERRINGER]: "From your next turn: discard it for a BANG! at distance 1 and draw a card.",
+  [C.KNIFE]: "From your next turn: discard it for a BANG! at distance 1.",
+  [C.BUFFALO_RIFLE]: "From your next turn: discard it for a BANG! at any one player.",
+  [C.CONESTOGA]: "From your next turn: discard it to draw a card from any one player.",
+  [C.SCHIVATA]: "A Mancato! and draw a card.",
+  [C.PUNCH]: "A BANG! at distance 1. Does not count as your one BANG! card per turn.",
+  [C.HOWITZER]: "A BANG! to all other players.",
+  [C.CAN_CAN]: "Any one player discards a card.",
+  [C.SPRINGFIELD]: "Discard another card too: a BANG! to any one player within your range.",
+  [C.RAG_TIME]: "Discard another card too: draw a card from any one player.",
+  [C.BRAWL]: "Discard another card too: all other players discard a card you choose.",
+  [C.GR_BOTTLE]: "May be played as Panico!, Birra or BANG!. Does not count as your one BANG! card per turn.",
 };
 
 /** The short text for a card's pop-up. */

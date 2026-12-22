@@ -11,7 +11,7 @@ import * as C from "../../shared/cards";
 import * as Ch from "../../shared/characters";
 import * as R from "../../shared/roles";
 import { CardFace, CharacterCard, RoleCard } from "./Cards";
-import { effectText, typeBadge } from "../ui";
+import { shortText, typeBadge } from "../ui";
 
 const SETS: { id: string; label: string }[] = [
   { id: C.SET_BASE, label: "Base game" },
@@ -103,7 +103,7 @@ export function Rules() {
                           <span className="badge small" style={{ background: badge.color }}>{badge.text}</span>
                           {C.cost(kind) ? <span className="badge small gold">{C.cost(kind)} GOLD</span> : null}
                         </div>
-                        <p>{effectText(kind)}</p>
+                        <p>{shortText(kind)}</p>
                       </div>
                     </div>
                   );
@@ -134,7 +134,7 @@ export function Rules() {
                   <CharacterCard character={id} width={64} />
                   <span className="badge hp">{Ch.baseHp(id)} HP</span>
                   <p>
-                    <b>{Ch.displayName(id)}</b> {Ch.abilityText(id)}
+                    <b>{Ch.displayName(id)}</b> {Ch.cardText(id)}
                   </p>
                 </div>
               ))}

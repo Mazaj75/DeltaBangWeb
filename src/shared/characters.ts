@@ -143,6 +143,7 @@ const CARD_TEXT: Record<string, string> = {
   pat_brennan: "He may draw only one card in play in front of any one player.",
   pixie_pete: "He draws 3 cards instead of 2.",
   sean_mallory: "He may hold in his hand up to 10 cards.",
+  josh_mccloud: "He may draw the top equipment from the deck by paying 2 gold nuggets.",
   tequila_joe: "Each time he plays a Birra, he regains 2 life points instead of 1.",
   vera_custer: "For one whole round, she gains the same ability of another character in play of her choice.",
 };

@@ -59,7 +59,7 @@ export const CHARACTER_TEXTS: Record<string, PrintedText> = {
   don_bell: { text: "At the end of his turn, he “draws!”: on Hearts or Diamonds, he plays an extra turn.", box: [13, 61.5, 74, 31], size: 21 },
   dutch_will: { text: "He draws 2 cards, discards 1, and takes 1 gold nugget.", box: [13, 61.5, 74, 31], size: 21 },
   jacky_murieta: { text: "During his turn, he may pay 2 gold nuggets to shoot 1 extra BANG!.", box: [13, 61.5, 74, 31], size: 21 },
-  josh_mccloud: { text: "He may draw the top equipment from the deck by paying 2 gold nuggets. He may draw it only during his turn; if he draws a black-bordered equipment card he already has, he must discard it.", box: [13, 61.5, 74, 31], size: 15.75 },
+  josh_mccloud: { text: "He may draw the top equipment from the deck by paying 2 gold nuggets.", box: [13, 61.5, 74, 31], size: 21 },
   madam_yto: { text: "Each time a Birra card is played, she draws 1 card from the deck.", box: [13, 61.5, 74, 31], size: 21 },
   pretty_luzena: { text: "Once per turn, she may buy 1 equipment at a cost reduced by 1 gold nugget.", box: [13, 61.5, 74, 31], size: 21 },
   raddie_snake: { text: "During his turn, he may discard 1 gold nugget to draw 1 card from the deck (up to 2 times).", box: [13, 61.5, 74, 31], size: 21 },
