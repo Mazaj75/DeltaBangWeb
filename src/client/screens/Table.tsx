@@ -56,10 +56,12 @@ const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRIN
 const fitsWith = (kind: string, card: Card) => kind !== C.AIM || card.kind === C.SHOT;
 const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW, C.SWITCH].includes(kind);
 
-export function Table({ view, send, onLeave, error, tableCode, online }: {
+export function Table({ view, send, onLeave, onAgain, error, tableCode, online }: {
   view: View;
   send: (action: Action) => void;
   onLeave: () => void;
+  /** The host of an online table, after a game: back to the lobby with everyone. */
+  onAgain?: () => void;
   error: { message: string; key: number } | null;
   tableCode: string;
   online: boolean;
@@ -503,7 +505,8 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
   (() => {
     if (view.phase === Phase.GAME_OVER) {
       btn("See the results", () => setPop({ kind: "results" }), "ghost");
-      btn("Back to the menu", onLeave, "primary");
+      btn("Back to the menu", onLeave, onAgain ? "ghost" : "primary");
+      if (onAgain) btn("Play again", onAgain, "primary");
       return;
     }
     if (view.phase === Phase.CHOOSE_CHARACTER) {
@@ -971,9 +974,11 @@ export function Table({ view, send, onLeave, error, tableCode, online }: {
               </div>
             ))}
           </div>
+          {online && !onAgain ? <p className="muted">Stay here if you want to play again: the host can start another game.</p> : null}
           <div className="row-end">
             <button className="btn ghost" onClick={() => setPop(null)}>See the table</button>
-            <button className="btn primary" onClick={onLeave}>Back to the menu</button>
+            <button className={`btn ${onAgain ? "ghost" : "primary"}`} onClick={onLeave}>Back to the menu</button>
+            {onAgain ? <button className="btn primary" onClick={onAgain}>Play again</button> : null}
           </div>
         </Overlay>
       ) : null}

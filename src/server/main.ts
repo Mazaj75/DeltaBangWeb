@@ -9,16 +9,15 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes } from "node:crypto";
-import { WebSocketServer, type WebSocket } from "ws";
-import { Room, type ClientMessage, type ServerMessage } from "../shared/room";
+import { WebSocketServer } from "ws";
+import { newCode, newId, noTable, TableHost } from "../shared/host";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? "0.0.0.0";
 const ROOT = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../dist/client");
 const BOT_DELAY = Number(process.env.BOT_DELAY_MS ?? 1000);
-/** Keep a table whose players all dropped out this long, so they can come back. */
-const EMPTY_GRACE_MS = 10 * 60_000;
+/** How long a seat waits for a lost connection (the tests shorten it). */
+const DROP_GRACE = Number(process.env.DROP_GRACE_MS ?? 0);
 const MAX_MESSAGE_BYTES = 16 * 1024;
 
 const TYPES: Record<string, string> = {
@@ -36,35 +35,22 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
-const rooms = new Map<string, Room>();
-const sockets = new Map<string, WebSocket>();
+const tables = new Map<string, TableHost>();
 
-function newCode(): string {
-  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  for (;;) {
-    const bytes = randomBytes(4);
-    const code = Array.from(bytes, (b) => letters[b % letters.length]).join("");
-    if (!rooms.has(code)) return code;
-  }
-}
-
-function send(memberId: string, msg: ServerMessage): void {
-  const ws = sockets.get(memberId);
-  if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
-}
-
-function makeRoom(): Room {
-  const code = newCode();
-  const room = new Room(code, send, undefined, BOT_DELAY, () => rooms.delete(code));
-  rooms.set(code, room);
-  return room;
+function makeTable(): TableHost {
+  let code = newCode();
+  while (tables.has(code)) code = newCode();
+  const table = new TableHost(code, { botDelay: BOT_DELAY, onEmpty: () => tables.delete(code) });
+  if (DROP_GRACE) table.room.dropGrace = DROP_GRACE;
+  tables.set(code, table);
+  return table;
 }
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   if (url.pathname === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    res.end(JSON.stringify({ ok: true, rooms: tables.size }));
     return;
   }
   let path = decodeURIComponent(url.pathname);
@@ -102,9 +88,8 @@ const server = createServer((req, res) => {
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: MAX_MESSAGE_BYTES });
 
 wss.on("connection", (ws) => {
-  const memberId = randomBytes(8).toString("hex");
-  sockets.set(memberId, ws);
-  let room: Room | null = null;
+  const id = newId();
+  let table: TableHost | null = null;
   let alive = true;
   ws.on("pong", () => (alive = true));
   const ping = setInterval(() => {
@@ -116,99 +101,40 @@ wss.on("connection", (ws) => {
     ws.ping();
   }, 20_000);
 
-  const fail = (message: string) => send(memberId, { t: "closed", reason: message });
-
   ws.on("message", (data) => {
-    let msg: ClientMessage;
-    try {
-      msg = JSON.parse(String(data));
-    } catch {
+    const text = String(data);
+    if (text === "ping") {
+      ws.send("pong");
       return;
     }
-    if (!msg || typeof msg !== "object") return;
-    switch (msg.t) {
-      case "create": {
-        if (room) return;
-        const created = makeRoom();
-        created.join(memberId, msg.name);
-        room = created;
-        break;
+    if (!table) {
+      // The first message says which table: a new one, or one with a code.
+      let first: { t?: unknown; code?: unknown };
+      try {
+        first = JSON.parse(text) ?? {};
+      } catch {
+        return;
       }
-      case "join": {
-        if (room) return;
-        const code = String(msg.code ?? "").trim().toUpperCase();
-        const target = rooms.get(code);
-        if (!target) {
-          fail(`There is no table with the code ${code || "(empty)"}. Check the code and try again.`);
+      if (first.t === "create") table = makeTable();
+      else if (first.t === "join") {
+        const code = String(first.code ?? "").trim().toUpperCase();
+        table = tables.get(code) ?? null;
+        if (!table) {
+          ws.send(JSON.stringify(noTable(code)));
+          ws.close();
           return;
         }
-        cancelGrace(target);
-        const error = target.join(memberId, msg.name);
-        if (error) {
-          fail(error);
-          return;
-        }
-        room = target;
-        break;
-      }
-      case "settings": {
-        const error = room?.changeSettings(memberId, msg.seats, Array.isArray(msg.sets) ? msg.sets : []);
-        if (error) send(memberId, { t: "error", message: error });
-        break;
-      }
-      case "start": {
-        const error = room?.start(memberId);
-        if (error) send(memberId, { t: "error", message: error });
-        break;
-      }
-      case "action":
-        if (msg.action && typeof msg.action === "object") room?.act(memberId, msg.action);
-        break;
-      case "leave":
-        room?.leave(memberId);
-        room = null;
-        break;
+      } else return;
+      table.sockets.set(id, ws);
     }
+    table.receive(id, text);
   });
 
   ws.on("close", () => {
     clearInterval(ping);
-    sockets.delete(memberId);
-    if (!room) return;
-    const r = room;
-    room = null;
-    // A running game keeps its table for a while, so dropped players can come back.
-    if (r.inGame && r.members.length === 1 && r.members[0].id === memberId) {
-      r.members = [];
-      const seat = r.seatOwners.indexOf(memberId);
-      if (seat !== -1) {
-        r.seatOwners[seat] = "";
-        r.leftSeats.set(r.state!.players[seat].name.toLowerCase(), seat);
-        r.state!.addLog(`${r.state!.players[seat].name} left; a bot plays their seat until they rejoin.`);
-        r.publish();
-      }
-      startGrace(r);
-      return;
-    }
-    r.disconnect(memberId);
+    table?.lost(id);
   });
 });
-
-const graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-function startGrace(room: Room): void {
-  cancelGrace(room);
-  graceTimers.set(room.code, setTimeout(() => {
-    graceTimers.delete(room.code);
-    if (room.members.length === 0) room.close("Everyone left.");
-  }, EMPTY_GRACE_MS));
-}
-
-function cancelGrace(room: Room): void {
-  const t = graceTimers.get(room.code);
-  if (t) clearTimeout(t);
-  graceTimers.delete(room.code);
-}
 
 server.listen(PORT, HOST, () => {
   console.log(`DELTA BANG is up on http://localhost:${PORT} (tables over ws://.../ws)`);

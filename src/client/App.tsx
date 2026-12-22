@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CardZoom } from "./components/CardZoom";
 import type { View } from "../shared/game";
 import type { LobbyInfo, ServerMessage } from "../shared/room";
-import { OfflineConn, OnlineConn, type Conn } from "./conn";
+import { OfflineConn, OnlineConn, type Conn, type Seat } from "./conn";
 import { Lobby } from "./screens/Lobby";
 import { Menu, type OfflineSettings } from "./screens/Menu";
 import { Table } from "./screens/Table";
@@ -13,18 +13,39 @@ type Screen = "menu" | "lobby" | "table";
 
 /** The online table this tab is sitting at, so a reload goes straight back to it. */
 const ACTIVE_KEY = "db.active";
-function loadActive(): { code: string; name: string } | null {
+/** The same for the whole browser: the tab may have been closed. */
+const LAST_KEY = "db.last";
+const LAST_FOR = 30 * 60_000;
+
+function readSeat(store: Storage, key: string): (Seat & { at?: number }) | null {
+  const seat = JSON.parse(store.getItem(key) ?? "null");
+  return seat && typeof seat.code === "string" && typeof seat.name === "string" ? { ...seat, key: String(seat.key ?? "") } : null;
+}
+function loadActive(): Seat | null {
   try {
-    const active = JSON.parse(sessionStorage.getItem(ACTIVE_KEY) ?? "null");
-    return active && typeof active.code === "string" && typeof active.name === "string" ? active : null;
+    return readSeat(sessionStorage, ACTIVE_KEY);
   } catch {
     return null;
   }
 }
-function saveActive(active: { code: string; name: string } | null): void {
+/** The table this browser was at a moment ago, if it was not left on purpose. */
+function loadLast(): Seat | null {
   try {
-    if (active) sessionStorage.setItem(ACTIVE_KEY, JSON.stringify(active));
-    else sessionStorage.removeItem(ACTIVE_KEY);
+    const last = readSeat(localStorage, LAST_KEY);
+    return last && Date.now() - (last.at ?? 0) < LAST_FOR ? last : null;
+  } catch {
+    return null;
+  }
+}
+function saveActive(active: Seat | null): void {
+  try {
+    if (active) {
+      sessionStorage.setItem(ACTIVE_KEY, JSON.stringify(active));
+      localStorage.setItem(LAST_KEY, JSON.stringify({ ...active, at: Date.now() }));
+    } else {
+      sessionStorage.removeItem(ACTIVE_KEY);
+      localStorage.removeItem(LAST_KEY);
+    }
   } catch {
     /* private mode */
   }
@@ -47,7 +68,8 @@ export function App() {
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const conn = useRef<Conn | null>(null);
-  const lastTable = useRef<{ code: string; name: string } | null>(null);
+  const [last, setLast] = useState<Seat | null>(() => (loadActive() ? null : loadLast()));
+  const [linkUp, setLinkUp] = useState(true);
   const joinCode = new URLSearchParams(location.search).get("table")?.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) ?? "";
 
   const setName = (n: string) => {
@@ -74,10 +96,13 @@ export function App() {
           setLobbyError(null);
           if (msg.lobby.code !== "LOCAL") {
             const me = msg.lobby.members.find((m) => m.id === msg.lobby.you);
-            lastTable.current = { code: msg.lobby.code, name: me?.name ?? name };
-            saveActive(lastTable.current);
+            saveActive({ code: msg.lobby.code, name: me?.name ?? name, key: conn.current instanceof OnlineConn ? conn.current.key : "" });
+            setLast(null);
           }
-          setScreen((s) => (s === "menu" ? (msg.lobby.in_game ? "table" : "lobby") : s));
+          setStatus(null);
+          // Also from the table back to the lobby, when the host sets up another game.
+          setScreen(msg.lobby.in_game ? "table" : "lobby");
+          if (!msg.lobby.in_game) setView(null);
           break;
         case "started":
           setScreen("table");
@@ -93,6 +118,7 @@ export function App() {
         case "closed":
           saveActive(null);
           conn.current = null;
+          setLinkUp(true);
           setLobby(null);
           setView(null);
           setScreen("menu");
@@ -131,39 +157,52 @@ export function App() {
     c.send({ t: "start" });
   };
 
-  const createOnline = () => {
-    setStatus({ text: "Opening a table…", error: false });
-    const c = new OnlineConn(onMessage);
-    conn.current = c;
-    c.send({ t: "create", name: playerName() });
+  /** Goes to a table, or opens a new one when there is no code. */
+  const goOnline = (seat: { code: string; name: string; key?: string }, text: string) => {
+    if (conn.current) return; // a second tap
+    setStatus({ text, error: false });
+    conn.current = new OnlineConn(onMessage, seat, setLinkUp);
   };
+  const createOnline = () => goOnline({ code: "", name: playerName() }, "Opening a table…");
+  const joinOnline = (code: string) => goOnline({ code, name: playerName() }, `Joining table ${code}…`);
 
-  const joinOnline = (code: string) => {
-    setStatus({ text: `Joining table ${code}…`, error: false });
-    const c = new OnlineConn(onMessage);
-    conn.current = c;
-    c.send({ t: "join", code, name: playerName() });
-  };
+  // The screen stays on at an online table: a sleeping phone drops the connection.
+  const atTable = screen !== "menu" && !!lobby && lobby.code !== "LOCAL";
+  useEffect(() => {
+    if (!atTable || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | null = null;
+    let over = false;
+    const hold = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock.request("screen").then(
+        (l) => (over ? void l.release() : (lock = l)),
+        () => {}, // battery saver
+      );
+    };
+    hold();
+    document.addEventListener("visibilitychange", hold);
+    return () => {
+      over = true;
+      document.removeEventListener("visibilitychange", hold);
+      void lock?.release();
+    };
+  }, [atTable]);
 
   // A reload in the middle of an online game: go straight back to the same seat.
   useEffect(() => {
     const active = loadActive();
     if (!active || conn.current) return;
-    setStatus({ text: `Rejoining table ${active.code}…`, error: false });
-    const c = new OnlineConn(onMessage);
-    conn.current = c;
-    c.send({ t: "join", code: active.code, name: active.name });
+    goOnline(active, `Going back to table ${active.code}…`);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leave = () => {
     saveActive(null);
-    lastTable.current = null;
+    setLast(null);
     conn.current?.close();
+    setLinkUp(true);
     reset();
     setStatus(null);
   };
-
-  const reconnect = lastTable.current && status?.error && screen === "menu" ? lastTable.current : null;
 
   return (
     <>
@@ -176,21 +215,15 @@ export function App() {
           onCreate={createOnline}
           onJoin={joinOnline}
           status={status}
-          joinCode={joinCode || reconnect?.code || ""}
+          joinCode={joinCode}
         />
       ) : null}
-      {screen === "menu" && reconnect ? (
+      {screen === "menu" && last && !status ? (
         <div className="rejoin-bar">
-          <span>Back to table {reconnect.code} as {reconnect.name}?</span>
+          <span>Back to table {last.code} as {last.name}?</span>
           <button
             className="btn primary"
-            onClick={() => {
-              setName(reconnect.name);
-              setStatus({ text: `Joining table ${reconnect.code}…`, error: false });
-              const c = new OnlineConn(onMessage);
-              conn.current = c;
-              c.send({ t: "join", code: reconnect.code, name: reconnect.name });
-            }}
+            onClick={() => goOnline(last, `Going back to table ${last.code}…`)}
           >
             Rejoin
           </button>
@@ -213,8 +246,10 @@ export function App() {
           error={error}
           tableCode={lobby?.code ?? ""}
           online={conn.current?.online ?? false}
+          onAgain={lobby && lobby.code !== "LOCAL" && lobby.you === lobby.host ? () => conn.current?.send({ t: "again" }) : undefined}
         />
       ) : null}
+      {!linkUp && screen !== "menu" ? <div className="link-down" role="status">Connection lost. Reconnecting…</div> : null}
       {screen === "table" && !view ? <div className="loading">Dealing the cards…</div> : null}
     </>
   );

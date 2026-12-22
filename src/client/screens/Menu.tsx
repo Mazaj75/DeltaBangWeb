@@ -29,7 +29,9 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   status: { text: string; error: boolean } | null;
   joinCode: string;
 }) {
-  const [opened, setOpened] = useState(introSeen);
+  // Someone who opened an invite goes straight to it.
+  const [invited, setInvited] = useState(!!joinCode);
+  const [opened, setOpened] = useState(introSeen || !!joinCode);
   const [tab, setTab] = useState<"bots" | "online">(joinCode ? "online" : "bots");
   const [code, setCode] = useState(joinCode);
   const [rules, setRules] = useState(false);
@@ -100,6 +102,20 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
           <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Stranger" autoComplete="nickname" />
         </label>
 
+        {invited ? (
+          <form
+            className="tab-page invite"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onJoin(joinCode);
+            }}
+          >
+            <p>You're invited to table <b className="invite-code">{joinCode}</b></p>
+            <button className="btn primary big" type="submit">Join the game</button>
+            <button className="btn ghost" type="button" onClick={() => setInvited(false)}>Something else</button>
+          </form>
+        ) : (
+        <>
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === "bots"} className={tab === "bots" ? "active" : ""} onClick={() => setTab("bots")}>
             Play against bots
@@ -144,12 +160,8 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
         ) : !ONLINE_AVAILABLE ? (
           <div className="tab-page">
             <div className="box">
-              <h3>Online play needs the game server</h3>
-              <p className="muted">
-                This copy of DELTA BANG is a static site, so it can't host tables by itself. Run the server
-                (<b>npm start</b> in the DeltaBangWeb repo, or a free Node host) and set its address as the
-                repository variable <b>SERVER_URL</b>; the site picks it up on the next build.
-              </p>
+              <h3>Online play isn't switched on yet</h3>
+              <p className="muted">You can play against bots in the meantime.</p>
               <button className="btn primary" onClick={() => setTab("bots")}>Play against bots</button>
             </div>
           </div>
@@ -157,7 +169,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
           <div className="tab-page online">
             <div className="box">
               <h3>Host a table</h3>
-              <p className="muted">You get a four-letter code. Send it to your friends; empty seats are filled with bots.</p>
+              <p className="muted">You get a link to send to your friends. Empty seats are filled with bots.</p>
               <button className="btn primary" onClick={onCreate}>Create a table</button>
             </div>
             <div className="box">
@@ -182,6 +194,9 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
               <p className="muted small">Dropped out of a game? Join again with the same name to get your seat back.</p>
             </div>
           </div>
+        )}
+
+        </>
         )}
 
         {status ? <p className={status.error ? "status error" : "status"}>{status.text}</p> : null}

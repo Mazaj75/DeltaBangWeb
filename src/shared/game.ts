@@ -1355,6 +1355,21 @@ export class GameState {
     return deepCopy(game);
   }
 
+  /** The whole game as text, to be put back together by GameState.load. */
+  save(): string {
+    return JSON.stringify(this, (_key, v) => (v instanceof PlayerState ? { ...v, $: "player" } : v instanceof Rng ? { ...v, $: "rng" } : v));
+  }
+
+  static load(text: string): GameState {
+    const game = JSON.parse(text, (_key, v) => {
+      const kind = v && typeof v === "object" ? v.$ : undefined;
+      if (kind === undefined) return v;
+      delete v.$;
+      return Object.assign(kind === "player" ? new PlayerState() : new Rng(1), v);
+    });
+    return Object.assign(new GameState(), game);
+  }
+
   /**
    * Asks `p` something in the middle of an action and returns the number of the option they take.
    * A bot takes `suggested` at once. A person is shown the question: the action stops there and is

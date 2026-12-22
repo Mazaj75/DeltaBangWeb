@@ -1,7 +1,8 @@
 // The waiting room: who has joined, the table code to share, and (for the host)
 // how many seats there are and which expansions are in. Port of lobby_screen.gd.
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import qrcode from "qrcode-generator";
 import type { LobbyInfo } from "../../shared/room";
 import { GameState } from "../../shared/game";
 import { SeatPicker, SetPicker } from "./Menu";
@@ -32,6 +33,13 @@ export function Lobby({ lobby, onSettings, onStart, onLeave, error }: {
       () => setCopied(""),
     );
   };
+  // Phones have a share sheet (WhatsApp, Messenger...); on a PC copying the link is quicker.
+  const canShare = !!navigator.share && matchMedia("(pointer: coarse)").matches;
+  const share = () => {
+    navigator.share({ title: "DELTA BANG", text: `Play DELTA BANG with me! Table ${lobby.code}:`, url: link }).catch(() => {
+      /* closed without sharing */
+    });
+  };
 
   return (
     <div className="lobby">
@@ -42,9 +50,12 @@ export function Lobby({ lobby, onSettings, onStart, onLeave, error }: {
           <span className="muted">Table code</span>
           <span className="big-code">{lobby.code}</span>
           <div className="row">
-            <button className="btn small" onClick={() => copy(lobby.code, "code")}>{copied === "code" ? "Copied" : "Copy code"}</button>
-            <button className="btn small" onClick={() => copy(link, "link")}>{copied === "link" ? "Copied" : "Copy invite link"}</button>
+            {canShare ? <button className="btn primary" onClick={share}>Invite friends</button> : null}
+            <button className={canShare ? "btn" : "btn primary"} onClick={() => copy(link, "link")}>{copied === "link" ? "Link copied" : "Copy invite link"}</button>
           </div>
+          <span className="muted small invite-note">Send the link to your friends. They open it, type a name and they're in.</span>
+          <QrCode text={link} />
+          <span className="muted small">In the same room? Scan it with a phone camera.</span>
         </div>
 
         <h3>Players ({lobby.members.length})</h3>
@@ -54,6 +65,7 @@ export function Lobby({ lobby, onSettings, onStart, onLeave, error }: {
               <b>{m.name}</b>
               {m.id === lobby.host ? <span className="badge small">HOST</span> : null}
               {m.id === lobby.you ? <span className="muted"> (you)</span> : null}
+              {m.away ? <span className="muted"> away</span> : null}
             </li>
           ))}
           {bots > 0 ? <li className="muted">+ {bots} bot{bots === 1 ? "" : "s"}</li> : null}
@@ -84,5 +96,23 @@ export function Lobby({ lobby, onSettings, onStart, onLeave, error }: {
         </div>
       </div>
     </div>
+  );
+}
+
+function QrCode({ text }: { text: string }) {
+  const { size, path } = useMemo(() => {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    let d = "";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+    return { size: n, path: d };
+  }, [text]);
+  return (
+    <svg className="qr" viewBox={`-3 -3 ${size + 6} ${size + 6}`} role="img" aria-label="QR code with the invite link" shapeRendering="crispEdges">
+      <rect x={-3} y={-3} width={size + 6} height={size + 6} fill="#fff" />
+      <path d={path} fill="#000" />
+    </svg>
   );
 }

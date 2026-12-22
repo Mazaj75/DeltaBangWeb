@@ -6,8 +6,10 @@
 // `deliver` is how it reaches each member.
 //
 // Bots, disconnected players and players who are away too long are all played by
-// the bot brain. A player who drops out of a running game gets their seat back by
-// joining again with the same name.
+// the bot brain. A lost connection is not the same as leaving: the seat is kept for a
+// moment, and the page comes back to it by itself with the secret key it joined with.
+// After that a bot plays the seat, until someone joins again with the same name.
+// With nobody connected at all, the game waits.
 
 import { GameState, Phase, type Action, type View } from "./game";
 import { chooseAction, botPick } from "./bot";
@@ -43,12 +45,19 @@ export function readingPace(lines: string[], humans: string[]): number {
 export const AFK_TIMEOUT = 60_000;
 /** Milliseconds to choose a character before a bot picks for you. */
 export const PICK_TIMEOUT = 30_000;
+/** How long a seat waits for a lost connection before a bot takes it, and a place in the lobby. */
+export const DROP_GRACE = 20_000;
+export const LOBBY_GRACE = 90_000;
+/** How long a table with nobody connected is kept. */
+export const EMPTY_GRACE = 30 * 60_000;
 export const BOT_NAMES = ["Dusty", "Rattler", "Jinx", "Mesa", "Corky", "Hatch", "Pike"];
 
 export interface Member {
   id: string;
   name: string;
   connected: boolean;
+  /** Known only to the member's own page: proves that a new connection is them. */
+  key: string;
 }
 
 export interface LobbySettings {
@@ -60,7 +69,7 @@ export interface LobbyInfo {
   code: string;
   you: string;
   host: string;
-  members: { id: string; name: string }[];
+  members: { id: string; name: string; away: boolean }[];
   settings: LobbySettings;
   in_game: boolean;
 }
@@ -75,11 +84,13 @@ export type ServerMessage =
 
 /** Messages a member sends to the room. */
 export type ClientMessage =
-  | { t: "create"; name: string }
-  | { t: "join"; code: string; name: string }
+  | { t: "create"; name: string; key?: string }
+  | { t: "join"; code: string; name: string; key?: string }
   | { t: "settings"; seats: number; sets: string[] }
   | { t: "start" }
   | { t: "action"; action: Action }
+  /** After a game: back to the lobby with everyone, for another one. */
+  | { t: "again" }
   | { t: "leave" };
 
 export interface Timers {
@@ -126,6 +137,12 @@ export class Room {
   private botTimer: unknown = null;
   private afkTimer: unknown = null;
   private closed = false;
+  private dropTimers = new Map<string, unknown>();
+  private emptyTimer: unknown = null;
+  dropGrace = DROP_GRACE;
+  lobbyGrace = LOBBY_GRACE;
+  /** 0: whoever runs the room sees to empty tables. */
+  emptyGrace = EMPTY_GRACE;
 
   constructor(
     code: string,
@@ -134,6 +151,8 @@ export class Room {
     botDelay = DEFAULT_BOT_DELAY,
     /** Called once the room has nobody left in it. */
     private onEmpty: () => void = () => {},
+    /** Called after every change, for saving. */
+    private onChange: () => void = () => {},
   ) {
     this.code = code;
     this.botDelay = botDelay;
@@ -148,9 +167,10 @@ export class Room {
   // ===========================================================================
 
   /** A member arrives. Returns "" or why they were turned away. */
-  join(memberId: string, rawName: string): string {
+  join(memberId: string, rawName: string, key = ""): string {
     if (this.closed) return "That table has closed.";
-    if (this.state) return this.rejoin(memberId, cleanName(rawName, 0));
+    if (key && this.resume(memberId, key)) return "";
+    if (this.state) return this.rejoin(memberId, cleanName(rawName, 0), key);
     if (this.members.length >= MAX_ROSTER) return "That table is full.";
     let name = cleanName(rawName, this.members.length + 1);
     // Two people with the same name would make rejoining ambiguous.
@@ -160,8 +180,9 @@ export class Room {
       while (taken(`${name} ${i}`)) i++;
       name = `${name} ${i}`;
     }
-    this.members.push({ id: memberId, name, connected: true });
+    this.members.push({ id: memberId, name, connected: true, key });
     if (!this.hostId) this.hostId = memberId;
+    this.wake();
     this.broadcastLobby();
     return "";
   }
@@ -181,7 +202,8 @@ export class Room {
   start(memberId: string): string {
     if (memberId !== this.hostId) return "Only the host can start the game.";
     if (this.state) return "The game has already started.";
-    const humans = this.members.filter((m) => m.connected);
+    // Someone whose connection has just dropped still gets a seat: they may only be sharing the link.
+    const humans = this.members;
     const [lo, hi] = seatLimits(this.settings.sets);
     if (humans.length > hi) return "Too many players for these card sets.";
     const seats = Math.max(lo, Math.min(hi, Math.max(this.settings.seats, humans.length)));
@@ -210,8 +232,23 @@ export class Room {
     }
     this.pickForBots();
     for (const m of this.members) if (m.connected) this.deliver(m.id, { t: "started" });
+    this.wake();
     this.broadcastLobby();
     this.publish();
+    return "";
+  }
+
+  /** The game is over: the host takes everyone back to the lobby. */
+  again(memberId: string): string {
+    if (memberId !== this.hostId) return "Only the host can start another game.";
+    if (!this.state?.isOver()) return "The game is still running.";
+    this.stopTimers();
+    this.state = null;
+    this.seatOwners = [];
+    this.leftSeats.clear();
+    this.autopilotSeat = -1;
+    this.wake();
+    this.broadcastLobby();
     return "";
   }
 
@@ -229,8 +266,70 @@ export class Room {
     this.publish();
   }
 
-  /** A member closes the page or loses the connection. In a running game a bot
-   *  takes their seat until they come back under the same name. */
+  /** The connection of a member is gone, for now or for good: their place waits a moment. */
+  drop(memberId: string): void {
+    const member = this.members.find((m) => m.id === memberId);
+    if (!member || !member.connected) return;
+    member.connected = false;
+    this.wake();
+    this.broadcastLobby();
+    this.onChange();
+  }
+
+  /** A new connection of a member who is still here. */
+  private resume(memberId: string, key: string): boolean {
+    const member = this.members.find((m) => m.key === key);
+    if (!member) return false;
+    const old = member.id;
+    member.id = memberId;
+    member.connected = true;
+    if (this.hostId === old) this.hostId = memberId;
+    this.seatOwners = this.seatOwners.map((owner) => (owner === old ? memberId : owner));
+    this.wake();
+    if (this.state) this.deliver(memberId, { t: "started" });
+    this.broadcastLobby();
+    this.publish();
+    return true;
+  }
+
+  /** Sets the clocks after someone came, went or lost their connection. */
+  private wake(): void {
+    for (const t of this.dropTimers.values()) this.timers.clear(t);
+    this.dropTimers.clear();
+    if (this.emptyTimer !== null) this.timers.clear(this.emptyTimer);
+    this.emptyTimer = null;
+    if (this.closed) return;
+    if (!this.members.some((m) => m.connected)) {
+      // Nobody is looking: the table waits as it is.
+      this.stopTimers();
+      if (this.emptyGrace > 0) this.emptyTimer = this.timers.set(() => this.close("Everyone left."), this.emptyGrace);
+      return;
+    }
+    for (const m of this.members) {
+      if (m.connected) continue;
+      this.dropTimers.set(m.id, this.timers.set(() => this.disconnect(m.id), this.state ? this.dropGrace : this.lobbyGrace));
+    }
+  }
+
+  /** The table as text, to be put back together by `restore`. */
+  save(): string {
+    const { members, hostId, settings, seatOwners, autopilotSeat, pacedLog } = this;
+    return JSON.stringify({ members, hostId, settings, seatOwners, autopilotSeat, pacedLog, leftSeats: [...this.leftSeats], state: this.state?.save() ?? null });
+  }
+
+  /** Continues a saved table. `isHere` tells which members still have a connection. */
+  restore(text: string, isHere: (memberId: string) => boolean): void {
+    const { leftSeats, state, ...rest } = JSON.parse(text);
+    Object.assign(this, rest);
+    this.leftSeats = new Map(leftSeats);
+    this.state = state === null ? null : GameState.load(state);
+    for (const m of this.members) m.connected = isHere(m.id);
+    this.wake();
+    this.scheduleAutomation();
+  }
+
+  /** A member is gone. In a running game a bot takes their seat until they come back
+   *  under the same name. */
   disconnect(memberId: string): void {
     const member = this.members.find((m) => m.id === memberId);
     if (!member) return;
@@ -245,15 +344,16 @@ export class Room {
         this.publish();
       }
     }
-    if (this.hostId === memberId) this.hostId = this.members[0]?.id ?? "";
+    if (this.hostId === memberId) this.hostId = (this.members.find((m) => m.connected) ?? this.members[0])?.id ?? "";
     if (this.members.length === 0) {
       this.close("Everyone left.");
       return;
     }
+    this.wake();
     this.broadcastLobby();
   }
 
-  /** A member leaves on purpose: same as a disconnect. */
+  /** A member leaves on purpose: nobody waits for them. */
   leave(memberId: string): void {
     this.disconnect(memberId);
   }
@@ -264,6 +364,7 @@ export class Room {
     this.stopTimers();
     for (const m of this.members) this.deliver(m.id, { t: "closed", reason });
     this.members = [];
+    this.wake();
     this.state = null;
     this.onEmpty();
   }
@@ -273,7 +374,7 @@ export class Room {
       code: this.code,
       you: memberId,
       host: this.hostId,
-      members: this.members.map((m) => ({ id: m.id, name: m.name })),
+      members: this.members.map((m) => ({ id: m.id, name: m.name, away: !m.connected })),
       settings: { ...this.settings, sets: [...this.settings.sets] },
       in_game: this.state !== null,
     };
@@ -281,10 +382,11 @@ export class Room {
 
   private broadcastLobby(): void {
     for (const m of this.members) if (m.connected) this.deliver(m.id, { t: "lobby", lobby: this.lobbyFor(m.id) });
+    this.onChange();
   }
 
   /** A member joins a running game: if their name matches a seat whose player left, they take it back. */
-  private rejoin(memberId: string, name: string): string {
+  private rejoin(memberId: string, name: string, secret: string): string {
     const state = this.state!;
     const key = name.toLowerCase();
     let seat = this.leftSeats.get(key);
@@ -299,7 +401,9 @@ export class Room {
     this.leftSeats.delete(key);
     this.seatOwners[seat] = memberId;
     if (this.autopilotSeat === seat) this.autopilotSeat = -1;
-    this.members.push({ id: memberId, name: state.players[seat].name, connected: true });
+    this.members.push({ id: memberId, name: state.players[seat].name, connected: true, key: secret });
+    if (!this.hostId) this.hostId = memberId;
+    this.wake();
     state.addLog(`${state.players[seat].name} is back at the table.`);
     this.deliver(memberId, { t: "started" });
     this.broadcastLobby();
@@ -319,6 +423,7 @@ export class Room {
       if (owner) this.deliver(owner, { t: "view", view: state.getView(seat) });
     });
     this.scheduleAutomation();
+    this.onChange();
   }
 
   private stopTimers(): void {
@@ -331,7 +436,7 @@ export class Room {
   private scheduleAutomation(): void {
     this.stopTimers();
     const state = this.state;
-    if (!state || state.isOver()) return;
+    if (!state || state.isOver() || !this.members.some((m) => m.connected)) return;
     if (state.phase === Phase.CHOOSE_CHARACTER) {
       // Everyone picks at once; for a human who stalls, a bot picks.
       this.afkTimer = this.timers.set(() => this.onAfkTimer(), PICK_TIMEOUT);

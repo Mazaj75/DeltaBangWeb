@@ -64,42 +64,149 @@ export function serverUrl(): string {
 /** Whether this copy of the site can play online: a static build needs VITE_SERVER_URL. */
 export const ONLINE_AVAILABLE = !import.meta.env.VITE_STATIC_SITE || !!import.meta.env.VITE_SERVER_URL;
 
-/** A table on the server, over a WebSocket. */
+/** What this page needs to come back to its seat. */
+export interface Seat {
+  code: string;
+  name: string;
+  key: string;
+}
+
+const PING_EVERY = 20_000;
+/** No answer for this long: the connection is dead, even if the browser has not noticed. */
+const PONG_WITHIN = 6_000;
+const RETRY = [300, 1000, 2000, 4000, 6000, 8000];
+/** Tries to reach the server before giving up, when there is no seat to go back to yet. */
+const FIRST_TRIES = 4;
+
+/**
+ * A table on the server, over a WebSocket. When the connection drops (a phone locks, or changes
+ * from Wi-Fi to mobile data), it connects again by itself and goes back to the same seat.
+ */
 export class OnlineConn implements Conn {
   readonly online = true;
-  private ws: WebSocket;
-  private queue: string[] = [];
-  private leaving = false;
+  private ws: WebSocket | null = null;
+  private seat: Seat;
+  private seated = false;
+  private done = false;
+  private tries = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private pingTimer: ReturnType<typeof setInterval>;
+  private pong: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private onMessage: (msg: ServerMessage) => void) {
-    this.ws = new WebSocket(serverUrl());
-    this.ws.onopen = () => {
-      for (const m of this.queue) this.ws.send(m);
-      this.queue = [];
+  /** An empty `code` opens a new table. */
+  constructor(
+    private onMessage: (msg: ServerMessage) => void,
+    seat: { code: string; name: string; key?: string },
+    /** Tells whether the connection is up, once there is a seat. */
+    private onLink: (up: boolean) => void = () => {},
+  ) {
+    this.seat = { code: seat.code, name: seat.name, key: seat.key || newKey() };
+    this.pingTimer = setInterval(() => this.check(), PING_EVERY);
+    document.addEventListener("visibilitychange", this.wake);
+    window.addEventListener("online", this.wake);
+    window.addEventListener("pageshow", this.wake);
+    this.connect();
+  }
+
+  get key(): string {
+    return this.seat.key;
+  }
+
+  private connect(): void {
+    clearTimeout(this.retry);
+    clearTimeout(this.pong);
+    const url = new URL(serverUrl());
+    url.searchParams.set("table", this.seat.code || "new");
+    const ws = new WebSocket(url);
+    this.ws = ws;
+    // A network that swallows everything would leave it "connecting" for minutes.
+    const slow = setTimeout(() => ws.readyState === WebSocket.CONNECTING && this.lost(ws), 10_000);
+    ws.onopen = () => {
+      clearTimeout(slow);
+      if (ws !== this.ws) return ws.close();
+      const { code, name, key } = this.seat;
+      ws.send(JSON.stringify(code ? { t: "join", code, name, key } : { t: "create", name, key }));
     };
-    this.ws.onmessage = (e) => {
+    ws.onmessage = (e) => {
+      if (ws !== this.ws) return;
+      clearTimeout(this.pong);
+      if (e.data === "pong") return;
+      let msg: ServerMessage;
       try {
-        this.onMessage(JSON.parse(String(e.data)));
+        msg = JSON.parse(String(e.data));
       } catch {
-        /* ignore anything that is not ours */
+        return; // not ours
       }
+      if (msg.t === "lobby") {
+        const you = msg.lobby.you;
+        this.seat.code = msg.lobby.code;
+        this.seat.name = msg.lobby.members.find((m) => m.id === you)?.name ?? this.seat.name;
+        this.seated = true;
+        this.tries = 0;
+        this.onLink(true);
+      } else if (msg.t === "closed") this.stop();
+      this.onMessage(msg);
     };
-    this.ws.onclose = () => {
-      if (!this.leaving) {
-        this.onMessage({ t: "closed", reason: "Lost the connection to the server. If the game is still running, join again with the same name to get your seat back." });
-      }
+    ws.onclose = () => {
+      clearTimeout(slow);
+      this.lost(ws);
     };
   }
 
+  private lost(ws: WebSocket): void {
+    if (ws !== this.ws || this.done) return;
+    this.ws = null;
+    ws.close();
+    if (!this.seated && ++this.tries >= FIRST_TRIES) {
+      this.stop();
+      this.onMessage({ t: "closed", reason: "Can't reach the game server. Check your internet connection and try again." });
+      return;
+    }
+    if (this.seated) {
+      this.tries++;
+      this.onLink(false);
+    }
+    this.retry = setTimeout(() => this.connect(), RETRY[Math.min(this.tries, RETRY.length - 1)]);
+  }
+
+  /** Asks the server for a sign of life. */
+  private check(): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send("ping");
+    clearTimeout(this.pong);
+    this.pong = setTimeout(() => this.lost(ws), PONG_WITHIN);
+  }
+
+  /** The page is in front again, or the network is back: don't wait for the next try. */
+  private wake = (): void => {
+    if (this.done || document.visibilityState === "hidden") return;
+    if (!this.ws) this.connect();
+    else this.check();
+  };
+
   send(msg: ClientMessage): void {
-    const text = JSON.stringify(msg);
-    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(text);
-    else this.queue.push(text);
+    // While the connection is down there is nothing to answer: the table is sent again afterwards.
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  private stop(): void {
+    this.done = true;
+    clearTimeout(this.retry);
+    clearTimeout(this.pong);
+    clearInterval(this.pingTimer);
+    document.removeEventListener("visibilitychange", this.wake);
+    window.removeEventListener("online", this.wake);
+    window.removeEventListener("pageshow", this.wake);
   }
 
   close(): void {
-    this.leaving = true;
-    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "leave" }));
-    this.ws.close();
+    this.stop();
+    this.send({ t: "leave" });
+    this.ws?.close();
   }
+}
+
+function newKey(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 }

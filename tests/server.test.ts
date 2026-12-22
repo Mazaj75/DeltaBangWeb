@@ -12,7 +12,7 @@ const PORT = 20000 + Math.floor(Math.random() * 20000);
 let server: ChildProcess;
 
 beforeAll(async () => {
-  server = spawn("npx", ["tsx", "src/server/main.ts"], { env: { ...process.env, PORT: String(PORT), BOT_DELAY_MS: "5" }, stdio: "pipe" });
+  server = spawn("npx", ["tsx", "src/server/main.ts"], { env: { ...process.env, PORT: String(PORT), BOT_DELAY_MS: "5", DROP_GRACE_MS: "300" }, stdio: "pipe" });
   await new Promise<void>((resolve, reject) => {
     server.stdout!.on("data", (d) => String(d).includes("is up") && resolve());
     setTimeout(() => reject(new Error("server did not start")), 15000);
@@ -141,3 +141,49 @@ test("two players: create, join, start, play, drop out and rejoin", async () => 
   host.ws.close();
   stranger.ws.close();
 }, 40000);
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("a lost connection comes back to the same seat with its key, and the old one is closed", async () => {
+  const host = new Client();
+  await host.open();
+  host.send({ t: "create", name: "Jakub", key: "host-key" });
+  const code = (await host.waitFor("lobby")).lobby.code;
+  const guest = new Client();
+  await guest.open();
+  guest.send({ t: "join", code, name: "Mathew", key: "guest-key" });
+  await host.waitFor("lobby", (m) => m.lobby.members.length === 2);
+
+  // The host switches to another app to send the link: still the host afterwards.
+  host.ws.terminate();
+  await guest.waitFor("lobby", (m) => m.lobby.members.some((x) => x.name === "Jakub" && x.away));
+  const again = new Client();
+  await again.open();
+  again.send({ t: "join", code, name: "Jakub", key: "host-key" });
+  const lobby = (await again.waitFor("lobby")).lobby;
+  expect(lobby.members.map((m) => m.name)).toEqual(["Jakub", "Mathew"]);
+  expect(lobby.host).toBe(lobby.you);
+  expect(JSON.stringify(again.messages)).not.toContain("guest-key");
+
+  again.send({ t: "start" });
+  const seat = (await guest.waitFor("view")).view.my_seat;
+  // A second connection of the same page takes over; the first is closed, and no bot steps in.
+  const second = new Client();
+  await second.open();
+  const closed = new Promise((r) => guest.ws.once("close", r));
+  second.send({ t: "join", code, name: "Mathew", key: "guest-key" });
+  expect((await second.waitFor("view")).view.my_seat).toBe(seat);
+  await closed;
+  await wait(500);
+  expect(second.view!.log.some((l) => l.includes("left; a bot"))).toBe(false);
+
+  // Everyone gone: the table waits for them.
+  again.ws.terminate();
+  second.ws.terminate();
+  await wait(600);
+  const back = new Client();
+  await back.open();
+  back.send({ t: "join", code, name: "Mathew", key: "guest-key" });
+  expect((await back.waitFor("view")).view.my_seat).toBe(seat);
+  back.send({ t: "leave" });
+}, 20000);

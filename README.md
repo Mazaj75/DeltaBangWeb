@@ -23,10 +23,11 @@ For development, `npm run dev` starts the server and Vite with hot reload (http:
 ## GitHub Pages
 
 Every push to `main` builds the site and puts it on GitHub Pages (`.github/workflows/pages.yml`).
-Pages serves files only: playing against bots works there. For online tables, run the server somewhere
-(see below) and set its WebSocket address, e.g. `wss://my-server.onrender.com/ws`, as the repository
-variable `SERVER_URL` (Settings > Secrets and variables > Actions > Variables); the next build turns
-online play on.
+Pages serves files only: playing against bots works there. The online tables run on Cloudflare's free
+plan (`src/worker`, settings in `wrangler.jsonc`): in the Cloudflare dashboard, import this repository as a
+Worker with the deploy command `npx wrangler deploy`; each push then updates it. Its address, e.g.
+`wss://delta-bang.NAME.workers.dev/ws`, goes into the repository variable `SERVER_URL` (Settings > Secrets
+and variables > Actions > Variables); the next build turns online play on.
 
 ## Playing
 
@@ -46,6 +47,7 @@ own PC with port 8080 forwarded on the router.
 | Folder | What |
 |---|---|
 | `src/shared/` | The rules engine (`game.ts`), cards, characters, roles, Feats, the bots (`bot.ts`) and a table (`room.ts`): lobby, seats, bot pacing, idle players, rejoining. Runs on the server and in the browser. |
+| `src/worker/` | The same tables on Cloudflare: one Durable Object per table, saved as it goes, so games survive a restart. `npm run dev:worker` runs it locally. |
 | `src/server/` | Node server: serves the site and runs online tables over WebSocket (`/ws`). |
 | `src/client/` | React interface: menu, lobby, table, rules. |
 | `public/game/` | Art, sounds and the title font from the Godot project (`npm run assets` refreshes it from `../game`). |

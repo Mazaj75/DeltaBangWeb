@@ -2072,3 +2072,43 @@ input:focus {
     display: none;
   }
 }
+
+/* Online: inviting, joining, and a lost connection */
+.qr {
+  width: 150px;
+  height: 150px;
+  border-radius: 6px;
+  margin-top: 6px;
+}
+.invite-note {
+  text-align: center;
+}
+.tab-page.invite {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  text-align: center;
+}
+.invite p {
+  font-size: 20px;
+  margin: 6px 0;
+}
+.invite-code {
+  color: var(--highlight);
+  letter-spacing: 0.12em;
+}
+.link-down {
+  position: fixed;
+  z-index: 70;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border: 1px solid var(--highlight);
+  border-radius: 6px;
+  background: #2a1a0d;
+  color: var(--highlight);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+}

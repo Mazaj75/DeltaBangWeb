@@ -1,0 +1,13 @@
+// The server for online tables, on Cloudflare's free plan. See src/worker/index.ts.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "delta-bang",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "TABLES", "class_name": "Table" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Table"] }],
+  // The sites whose pages may use it. The first is where a visitor of the bare address is sent.
+  "vars": { "SITES": "https://mazaj75.github.io/DeltaBangWeb/" }
+}
