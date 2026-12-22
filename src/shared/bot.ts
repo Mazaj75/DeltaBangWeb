@@ -169,9 +169,6 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
     return C.weaponRange(kind) > state.weaponRange(seat);
   }
   if (kind === C.SALOON || kind === C.TONIC) return me.hp < me.maxHp;
-  // A lone lawman stays tame in the first round: no cards that wound everyone at once.
-  if ((kind === C.VOLLEY || kind === C.STAMPEDE || kind === C.HOWITZER) &&
-    isLoneLawman(state, seat) && state.turnNumber <= state.players.length) return false;
   return true;
 }
 
@@ -182,7 +179,8 @@ function worthPlaying(state: GameState, seat: number, kind: string): boolean {
  * - the Sheriff and Deputies don't shoot blindly in the first round; they go after players who
  *   have attacked the Sheriff (or them), and only later pick someone when nobody has shown
  *   their hand. A lone lawman (the only Deputy, or a Sheriff with no Deputies) knows everyone
- *   else is an enemy and shoots freely, but in the first round wounds at most one player, once;
+ *   else is an enemy and shoots freely, but in the first round makes one targeted attack at
+ *   most, and not at anyone his Gatling!/Indiani! already wounded that turn;
  * - Outlaws go for the Sheriff, then for whoever defends him;
  * - the Renegade lies low in the first round, then thins out everyone but the Sheriff;
  * - everyone holds a grudge against whoever attacked them;
@@ -212,6 +210,8 @@ function pickEnemy(state: GameState, seat: number, targets: number[]): number {
       // in the first round he wounds at most one player, once.
       if (isLoneLawman(state, seat)) {
         if (firstRound && attacksThisRound(state, seat) > 0) continue;
+        // ...and doesn't shoot someone his Gatling! or Indiani! already wounded this turn.
+        if (firstRound && woundedByMeThisTurn(state, seat).includes(t)) continue;
         score += 1;
       } else if (score <= 0 && firstRound) continue; // nobody has shown their hand yet
     } else if (me.role === R.BANDIT) {
@@ -246,6 +246,11 @@ function isLoneLawman(state: GameState, seat: number): boolean {
 /** How many targeted attacks this bot has made so far (they all count in the first round). */
 function attacksThisRound(state: GameState, seat: number): number {
   return (state.hostility[seat] ?? []).reduce((a, b) => a + b, 0);
+}
+
+/** Players this bot has wounded during its current turn (by any card). */
+function woundedByMeThisTurn(state: GameState, seat: number): number[] {
+  return state.currentSeat === seat ? (state.turnLog.hits ?? []) : [];
 }
 
 /** For Panico!/Cat Balou: prefer the target's weapon or equipment, else a random hand card. */

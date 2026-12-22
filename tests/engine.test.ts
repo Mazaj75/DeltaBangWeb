@@ -1484,7 +1484,7 @@ test("the only Deputy shoots anyone but the Sheriff, even in the first round", (
   throw new Error("no deal with a target in range");
 });
 
-test("a Sheriff with no Deputies shoots in the first round, but only once", () => {
+test("a Sheriff with no Deputies shoots in the first round, but tamely", () => {
   for (let seed = 1; seed < 300; seed++) {
     const s = new GameState();
     s.setup(["A", "B", "C", "D"], seed, false);
@@ -1499,9 +1499,17 @@ test("a Sheriff with no Deputies shoots in the first round, but only once", () =
     if ((s.getOptions(sh)[9001] ?? []).length === 0) continue;
     const first = chooseAction(s, sh);
     expect(first.type).toBe("play");
-    if (first.type === "play") expect(first.card_id).not.toBe(9003);
-    s.noteHostility(sh, (first as any).target);
-    // After one attack he holds fire for the rest of the first round.
+    // He may open with the Gatling!...
+    expect(first.type === "play" && first.card_id).toBe(9003);
+    // ...but then won't shoot anyone it wounded.
+    s.turnLog.hits = s.players.map((p) => p.seat).filter((i) => i !== sh);
+    s.players[sh].hand = s.players[sh].hand.filter((c) => c.id !== 9003);
+    expect(chooseAction(s, sh).type).toBe("end_turn");
+    // With nobody wounded, one attack is fine, and after it he holds fire.
+    s.turnLog.hits = [];
+    const shot = chooseAction(s, sh);
+    expect(shot.type).toBe("play");
+    s.noteHostility(sh, (shot as any).target);
     expect(chooseAction(s, sh).type).toBe("end_turn");
     return;
   }
