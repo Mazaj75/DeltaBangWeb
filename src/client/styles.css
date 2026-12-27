@@ -2897,3 +2897,85 @@ input:focus {
   position: absolute;
   inset: 0;
 }
+
+/* ---------------------------------------------------------------- hot seat */
+
+.tabs .short {
+  display: none;
+}
+@media (max-width: 560px) {
+  .tabs .full {
+    display: none;
+  }
+  .tabs .short {
+    display: inline;
+  }
+  .tabs button {
+    padding: 8px 6px;
+    font-size: 16px;
+  }
+}
+.hot-seat > p {
+  margin: 0;
+}
+.hot-seat .sets {
+  width: 100%;
+}
+.people {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.person {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+}
+.person input {
+  flex: 1;
+  min-width: 0;
+}
+.person .btn {
+  flex: none;
+  width: 44px;
+  font-size: 20px;
+}
+.deal-row.two .btn {
+  width: 48.5%;
+}
+@media (max-width: 480px) {
+  .deal-row.two .btn {
+    width: 100%;
+  }
+}
+.pass-screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.pass-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px 22px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid #6a4c33;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+}
+.pass-card h1 {
+  margin: 0;
+  color: var(--highlight);
+  font-size: 38px;
+  overflow-wrap: anywhere;
+}
+.pass-card p {
+  margin: 0;
+}

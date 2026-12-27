@@ -58,7 +58,7 @@ const needsExtra = (kind: string) => [C.BRAWL, C.TEQUILA_CARD, C.WHISKY, C.SPRIN
 const fitsWith = (kind: string, card: Card) => kind !== C.AIM || card.kind === C.SHOT;
 const needsCardChoice = (kind: string) => [C.HEIST, C.SABOTAGE, C.RAG_TIME, C.SQUAW, C.SWITCH].includes(kind);
 
-export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, online }: {
+export function Table({ view, shared = false, chat, send, onLeave, onAgain, error, tableCode, online }: {
   view: View;
   /** The chat button, at an online table. */
   chat: React.ReactNode;
@@ -66,6 +66,8 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   onLeave: () => void;
   /** The host of an online table, after a game: back to the lobby with everyone. */
   onAgain?: () => void;
+  /** Hot seat: whoever holds the device, the result is for everyone looking. */
+  shared?: boolean;
   error: { message: string; key: number } | null;
   tableCode: string;
   online: boolean;
@@ -84,7 +86,10 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   const [history, setHistory] = useState<string[]>([]);
   const [feed, setFeed] = useState<string[]>([]);
   const [callouts, setCallouts] = useState<Record<number, Callout>>({});
-  const [hideRole, setHideRole] = useState(false);
+  const [roleOff, setRoleOff] = useState(false);
+  /** Hot seat: while others play, everyone is looking. The hand and the role lie face down until the next move. */
+  const covered = shared && view.actor_seat !== view.my_seat && view.phase !== Phase.GAME_OVER && view.offers.length === 0;
+  const hideRole = roleOff || covered;
   const [muted, setMutedState] = useState(Sound.isMuted());
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [toast, setToast] = useState<string | null>(null);
@@ -412,7 +417,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
   const mustFirst = view.actions.some((a) => a.type === "gr_josh_use" || a.type === "feat_boast_place");
   // Everything else I can do now: listed when I tap myself.
   const abilities: { label: string; run: () => void; market?: number }[] = [];
-  if (view.sid_heal_ok && !sidMode) abilities.push({ label: "Discard 2 cards: +1 health", run: () => {
+  if (view.sid_heal_ok && !sidMode && !covered) abilities.push({ label: "Discard 2 cards: +1 health", run: () => {
     cancelSelection();
     setSidMode(true);
     setSidPicks([]);
@@ -490,10 +495,10 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
     switch (view.phase) {
       case Phase.GAME_OVER: {
         const won = R.isWinner(me.role, view.winners, mySeat);
-        return make(won ? "Victory!" : "Defeat", `${view.winners.startsWith("seat:") ? `${players[Number(view.winners.slice(5))] ? name(Number(view.winners.slice(5))) : "Nobody"} is the last one in play` : R.winText(view.winners)}.`, won ? "win" : "lose");
+        return make(shared ? "Game over" : won ? "Victory!" : "Defeat", `${view.winners.startsWith("seat:") ? `${players[Number(view.winners.slice(5))] ? name(Number(view.winners.slice(5))) : "Nobody"} is the last one in play` : R.winText(view.winners)}.`, won || shared ? "win" : "lose");
       }
       case Phase.CHOOSE_CHARACTER: {
-        if (view.offers.length > 0) return make("Choose your character", "Pick one of your two characters to start. Everyone picks at the same time.", "you");
+        if (view.offers.length > 0) return make("Choose your character", shared ? "Pick one of your two characters to start." : "Pick one of your two characters to start. Everyone picks at the same time.", "you");
         const waiting = view.choosing.map(name);
         if (waiting.length === 0) return make("Choosing characters", "Waiting for everyone to pick.", "neutral");
         return make("Waiting for the others", `Still choosing: ${waiting.join(", ")}.`, "neutral");
@@ -854,7 +859,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
         {online && tableCode ? <span className="code-chip" title="Table code">{size.w < 640 ? "" : "Table "}{tableCode}</span> : null}
         {compact ? <button className="btn ghost small" onClick={() => setPop({ kind: "log" })}>Log</button> : null}
         <button className="btn ghost small" onClick={() => setPop({ kind: "rules" })}>Rules</button>
-        <button className="btn ghost small" onClick={() => setHideRole((h) => !h)} title="Hide your role from people looking at your screen">{hideRole ? (size.w < 640 ? "Role" : "Show role") : size.w < 640 ? "Hide" : "Hide role"}</button>
+        <button className="btn ghost small" disabled={covered} onClick={() => setRoleOff((h) => !h)} title="Hide your role from people looking at your screen">{hideRole ? (size.w < 640 ? "Role" : "Show role") : size.w < 640 ? "Hide" : "Hide role"}</button>
         <button className="btn ghost small" onClick={() => {
           Sound.setMuted(!muted);
           setMutedState(!muted);
@@ -925,7 +930,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
           ) : null}
           <div className="hand" onClick={(e) => e.target === e.currentTarget && selected && cancelSelection()}>
             {view.hand.length === 0 ? <span className="muted empty-hand">{me.alive ? "No cards in hand." : ""}</span> : null}
-            {view.hand.map((card, i) => {
+            {covered ? view.hand.map((card, i) => <div key={i} style={{ marginLeft: i === 0 ? 0 : overlap }}><CardBack width={handWidth} label="Face down until your next move" /></div>) : view.hand.map((card, i) => {
               const isSelected = selected?.id === card.id || modeCard === card.id || sidPicks.includes(card.id) || docPicks.includes(card.id) || selectedExtra === card.id;
               const playable = mode ? mode.cards.length > 1 && mode.cards.includes(card.id) : card.id in view.options || drawing.some((c) => c.type === "dutch_discard" && c.card_id === card.id) || sidMode || (docMode && docPicks.length < 2) || (secondCardWanted && card.id !== selected?.id && fitsWith(selected!.kind, card));
               return (

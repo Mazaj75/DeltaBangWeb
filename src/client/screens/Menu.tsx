@@ -18,12 +18,20 @@ export interface OfflineSettings {
   character?: string;
 }
 
+/** Several people on this device; bots fill the other seats. */
+export interface HotSeatSettings {
+  people: string[];
+  seats: number;
+  sets: string[];
+}
+
 let introSeen = false;
 
-export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinCode, online, lastCode, rejoin }: {
+export function Menu({ name, setName, onOffline, onHotSeat, onCreate, onJoin, status, joinCode, online, lastCode, rejoin }: {
   name: string;
   setName: (n: string) => void;
   onOffline: (s: OfflineSettings) => void;
+  onHotSeat: (s: HotSeatSettings) => void;
   onCreate: () => void;
   onJoin: (code: string) => void;
   status: { text: string; error: boolean } | null;
@@ -38,7 +46,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   // Someone who opened an invite goes straight to it.
   const [invited, setInvited] = useState(!!joinCode);
   const [opened, setOpened] = useState(introSeen || !!joinCode || online);
-  const [tab, setTab] = useState<"bots" | "online" | "profile">(joinCode || online ? "online" : "bots");
+  const [tab, setTab] = useState<"bots" | "hot" | "online" | "profile">(joinCode || online ? "online" : "bots");
   const [code, setCode] = useState(joinCode || lastCode);
   // The code of the table they were at is filled in for as long as the table is there.
   const filled = useRef(lastCode);
@@ -88,6 +96,26 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
     }
   }, [offline]);
 
+  const [hot, setHot] = useState<HotSeatSettings>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("db.hotseat") ?? "null");
+      if (saved && Array.isArray(saved.sets) && Array.isArray(saved.people) && saved.people.length > 1) return saved;
+    } catch {
+      /* nothing saved */
+    }
+    return { people: [name, ""], seats: 5, sets: [C.SET_BASE] };
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("db.hotseat", JSON.stringify(hot));
+    } catch {
+      /* private mode */
+    }
+  }, [hot]);
+  const [hotLo, hotHi] = GameState.playerLimits(hot.sets);
+  const people = hot.people.slice(0, hotHi);
+  const hotSeats = Math.max(hotLo, people.length, Math.min(hotHi, hot.seats));
+
   const [lo, hi] = GameState.playerLimits(offline.sets);
   const seats = Math.max(lo, Math.min(hi, offline.seats));
 
@@ -136,10 +164,13 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
         <>
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === "bots"} className={tab === "bots" ? "active" : ""} onClick={() => setTab("bots")}>
-            Play against bots
+            <span className="full">Play against bots</span><span className="short">Bots</span>
+          </button>
+          <button role="tab" aria-selected={tab === "hot"} className={tab === "hot" ? "active" : ""} onClick={() => setTab("hot")}>
+            Hot seat
           </button>
           <button role="tab" aria-selected={tab === "online"} className={tab === "online" ? "active" : ""} onClick={() => setTab("online")}>
-            Play online
+            <span className="full">Play online</span><span className="short">Online</span>
           </button>
           <button role="tab" aria-selected={tab === "profile"} className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>
             Profile
@@ -179,6 +210,44 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
               </label>
             ) : null}
           </div>
+        ) : tab === "hot" ? (
+          <form
+            className="tab-page hot-seat"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onHotSeat({ people: people.map((p) => p.trim()), seats: hotSeats, sets: hot.sets });
+            }}
+          >
+            <p className="muted">Everyone plays on this device and passes it around.</p>
+            <SetPicker sets={hot.sets} onChange={(sets) => setHot({ ...hot, sets })} />
+            <div className="people">
+              {people.map((p, i) => (
+                <div className="person" key={i}>
+                  <input
+                    value={p}
+                    maxLength={16}
+                    placeholder={`Player ${i + 1}`}
+                    aria-label={`Name of player ${i + 1}`}
+                    autoComplete="off"
+                    enterKeyHint="done"
+                    onChange={(e) => setHot({ ...hot, people: people.map((q, j) => (j === i ? e.target.value : q)) })}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter") return;
+                      e.preventDefault(); // Done with the name, not with everything.
+                      e.currentTarget.blur();
+                    }}
+                  />
+                  {people.length > 2 ? <button type="button" className="btn ghost small" aria-label={`Remove player ${i + 1}`} onClick={() => setHot({ ...hot, people: people.filter((_, j) => j !== i) })}>×</button> : null}
+                </div>
+              ))}
+              {people.length < hotHi ? <button type="button" className="btn small" onClick={() => setHot({ ...hot, people: [...people, ""] })}>Add a person</button> : null}
+            </div>
+            <SeatPicker seats={hotSeats} lo={Math.max(hotLo, people.length)} hi={hotHi} onChange={(n) => setHot({ ...hot, seats: n })} note={hotSeats > people.length ? `${people.length} people, ${hotSeats - people.length} bot${hotSeats - people.length === 1 ? "" : "s"}.` : "No bots."} />
+            <div className="deal-row two">
+              <button className="btn primary big" type="submit">Deal the cards</button>
+              <button className="btn ghost" type="button" onClick={() => setRules(true)}>How to play</button>
+            </div>
+          </form>
         ) : tab === "profile" ? (
           <form
             className="tab-page profile"
@@ -202,7 +271,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
           <div className="tab-page">
             <div className="box">
               <h3>You're offline</h3>
-              <p className="muted">Online tables need the internet. Playing against bots works without it.</p>
+              <p className="muted">Online tables need the internet. Bots and hot seat work without it.</p>
               <button className="btn primary" onClick={() => setTab("bots")}>Play against bots</button>
             </div>
           </div>
@@ -248,12 +317,12 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       </div>
 
       <footer className="menu-foot">
-        {(invited && !net.offline) || tab !== "bots" ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
+        {(invited && !net.offline) || (tab !== "bots" && tab !== "hot") ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
         {app.state !== "none" ? (
           <button className="btn ghost" onClick={() => (app.state === "ready" ? void app.install() : setInstallHelp(true))}>Install app</button>
         ) : null}
       </footer>
-      {net.offline || net.saved ? <p className="offline-note">{net.offline ? "You're offline. Bots still work." : "Saved on this device: play against bots offline."}</p> : null}
+      {net.offline || net.saved ? <p className="offline-note">{net.offline ? "You're offline. Bots and hot seat still work." : "Saved on this device: bots and hot seat work offline."}</p> : null}
 
       {installHelp ? (
         <Overlay title="Install app" onClose={() => setInstallHelp(false)} width={460}>
@@ -316,9 +385,9 @@ export function SeatPicker({ seats, lo, hi, onChange, note, disabled }: { seats:
   return (
     <div className="seats">
       <span>Players</span>
-      <button className="btn small" disabled={disabled || seats <= lo} onClick={() => onChange(seats - 1)} aria-label="Fewer players">−</button>
+      <button type="button" className="btn small" disabled={disabled || seats <= lo} onClick={() => onChange(seats - 1)} aria-label="Fewer players">−</button>
       <b className="seat-count">{seats}</b>
-      <button className="btn small" disabled={disabled || seats >= hi} onClick={() => onChange(seats + 1)} aria-label="More players">+</button>
+      <button type="button" className="btn small" disabled={disabled || seats >= hi} onClick={() => onChange(seats + 1)} aria-label="More players">+</button>
       {note ? <span className="muted small">{note}</span> : null}
     </div>
   );

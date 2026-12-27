@@ -150,6 +150,8 @@ export class Room {
   chat: ChatLine[] = [];
   /** Games against bots: the bots answer in the chat, and give up in the end. */
   touchyBots = false;
+  /** Everyone plays on one device: no bot takes over from someone who is slow, or still being handed it. */
+  noClock = false;
   private saidToBots = 0;
   /** Bots that have said goodbye and leave as soon as the game allows it. */
   private leaving: number[] = [];
@@ -542,6 +544,7 @@ export class Room {
     const state = this.state;
     if (!state || state.isOver() || !this.members.some((m) => m.connected)) return;
     if (state.phase === Phase.CHOOSE_CHARACTER) {
+      if (this.noClock) return;
       // Everyone picks at once; for a human who stalls, a bot picks.
       this.afkTimer = this.timers.set(() => this.onAfkTimer(), PICK_TIMEOUT);
       return;
@@ -551,7 +554,7 @@ export class Room {
     if (actor !== this.autopilotSeat) this.autopilotSeat = -1;
     if (this.seatOwners[actor] === "" || actor === this.autopilotSeat) {
       this.botTimer = this.timers.set(() => this.onBotTimer(), this.botDelay * this.botPace());
-    } else {
+    } else if (!this.noClock) {
       this.afkTimer = this.timers.set(() => this.onAfkTimer(), AFK_TIMEOUT);
     }
   }

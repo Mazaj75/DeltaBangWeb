@@ -1,6 +1,7 @@
 // How the page talks to a table: a WebSocket to the server for online games, or a
 // Room running right here in the browser for games against bots.
 
+import { Phase, type View } from "../shared/game";
 import { Room, type ClientMessage, type ServerMessage } from "../shared/room";
 
 export interface Conn {
@@ -51,6 +52,84 @@ export class OfflineConn implements Conn {
         this.close();
         break;
     }
+  }
+
+  close(): void {
+    this.left = true;
+    this.room.close("You left the table.");
+  }
+}
+
+/** Several people at one device. Whoever holds it sees their own view of the table and nothing else;
+ *  when someone else has to do something, the table is put away until that person has taken over. */
+export class HotSeatConn implements Conn {
+  readonly online = false;
+  private room: Room;
+  private views = new Map<string, View>();
+  private names = new Map<string, string>();
+  private holder = "";
+  private next = "";
+  private left = false;
+  private waiting = false;
+
+  constructor(
+    private onMessage: (msg: ServerMessage) => void,
+    /** Someone else's turn with the device: their name, or null once they have it. `holder` changes with each of them. */
+    private onPass: (to: string | null, holder: string) => void,
+  ) {
+    const delay = Number(new URLSearchParams(location.search).get("botdelay"));
+    this.room = new Room("LOCAL", (id, msg) => this.deliver(id, msg), undefined, delay > 0 ? delay : undefined);
+    this.room.noClock = true;
+  }
+
+  start(people: string[], seats: number, sets: string[]): void {
+    people.forEach((name, i) => this.room.join(`p${i}`, name || `Player ${i + 1}`));
+    for (const m of this.room.members) this.names.set(m.id, m.name);
+    const error = this.room.changeSettings("p0", seats, sets) || this.room.start("p0");
+    if (error) this.onMessage({ t: "closed", reason: error });
+  }
+
+  private deliver(id: string, msg: ServerMessage): void {
+    if (msg.t === "view") {
+      this.views.set(id, msg.view);
+      // Everyone's view comes at once: look at them together.
+      if (!this.waiting) queueMicrotask(() => this.show());
+      this.waiting = true;
+    } else if (msg.t === "error" && id === this.holder) queueMicrotask(() => !this.left && this.onMessage(msg));
+  }
+
+  /** Who has to do something now; whoever holds the device when that is a bot, or nobody. */
+  private wanted(): string {
+    const view = this.views.values().next().value!;
+    const choosing = (id: string) => (this.views.get(id)?.offers.length ?? 0) > 0;
+    if (view.phase === Phase.CHOOSE_CHARACTER) return choosing(this.holder) ? this.holder : [...this.views.keys()].find(choosing) ?? this.holder;
+    return [...this.views].find(([, v]) => v.my_seat === view.actor_seat)?.[0] ?? this.holder;
+  }
+
+  private show(): void {
+    this.waiting = false;
+    if (this.left) return;
+    const wanted = this.wanted();
+    if (wanted !== this.holder) {
+      this.next = wanted;
+      this.onPass(this.names.get(wanted) ?? "", this.holder);
+      return;
+    }
+    this.onMessage({ t: "lobby", lobby: this.room.lobbyFor(this.holder) });
+    this.onMessage({ t: "view", view: this.views.get(this.holder)! });
+  }
+
+  /** The person the device was passed to says they have it. */
+  take(): void {
+    if (this.left || !this.next) return;
+    this.holder = this.next;
+    this.next = "";
+    this.show();
+    this.onPass(null, this.holder);
+  }
+
+  send(msg: ClientMessage): void {
+    if (msg.t === "action" && !this.next) this.room.act(this.holder, msg.action);
   }
 
   close(): void {

@@ -5,9 +5,10 @@ import { Chat } from "./components/Chat";
 import { CardZoom } from "./components/CardZoom";
 import type { View } from "../shared/game";
 import type { ChatLine, LobbyInfo, ServerMessage } from "../shared/room";
-import { OfflineConn, ONLINE_AVAILABLE, OnlineConn, seatWaits, type Conn, type Seat } from "./conn";
+import { HotSeatConn, OfflineConn, ONLINE_AVAILABLE, OnlineConn, seatWaits, type Conn, type Seat } from "./conn";
 import { Lobby } from "./screens/Lobby";
-import { Menu, type OfflineSettings } from "./screens/Menu";
+import { Menu, type OfflineSettings, type HotSeatSettings } from "./screens/Menu";
+import { PassScreen } from "./screens/PassScreen";
 import { Table } from "./screens/Table";
 
 type Screen = "menu" | "lobby" | "table";
@@ -86,6 +87,10 @@ export function App() {
   /** Whether that table is still there: null until the server has said so. */
   const [lastOpen, setLastOpen] = useState<boolean | null>(null);
   const [linkUp, setLinkUp] = useState(true);
+  /** Everyone on this device: how the game was set up, who holds it, and who gets it next. */
+  const [hot, setHot] = useState<HotSeatSettings | null>(null);
+  const [holder, setHolder] = useState("");
+  const [passTo, setPassTo] = useState<string | null>(null);
   /** The table of the invite link this page was opened with, until they have been there. */
   const [joinCode, setJoinCode] = useState(() => new URLSearchParams(location.search).get("table")?.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) ?? "");
   /** Back from an online table: the menu opens where they came from. */
@@ -111,6 +116,8 @@ export function App() {
     setLobby(null);
     setView(null);
     setScreen("menu");
+    setHot(null);
+    setPassTo(null);
     clearChat();
   }, []);
 
@@ -154,6 +161,8 @@ export function App() {
           setLast(null);
           setLobby(null);
           setView(null);
+          setHot(null);
+          setPassTo(null);
           setScreen("menu");
           setStatus({ text: msg.reason, error: true });
           break;
@@ -190,6 +199,20 @@ export function App() {
     c.send({ t: "start" });
   };
 
+  const startHotSeat = (s: HotSeatSettings) => {
+    conn.current?.close();
+    setStatus(null);
+    setView(null);
+    setHot(s);
+    const c = new HotSeatConn(onMessage, (to, now) => {
+      setPassTo(to);
+      setHolder(now);
+      if (to !== null) setScreen("table");
+    });
+    conn.current = c;
+    c.start(s.people, s.seats, s.sets);
+  };
+
   /** Goes to a table, or opens a new one when there is no code. */
   const goOnline = (seat: { code: string; name: string; key?: string }, text: string) => {
     if (conn.current) return; // a second tap
@@ -202,7 +225,7 @@ export function App() {
   // The screen stays on at an online table: a sleeping phone drops the connection.
   const atTable = screen !== "menu" && !!lobby && lobby.code !== "LOCAL";
   useEffect(() => {
-    if (!atTable || !navigator.wakeLock) return;
+    if ((!atTable && !hot) || !navigator.wakeLock) return;
     let lock: WakeLockSentinel | null = null;
     let over = false;
     const hold = () => {
@@ -219,7 +242,7 @@ export function App() {
       document.removeEventListener("visibilitychange", hold);
       void lock?.release();
     };
-  }, [atTable]);
+  }, [atTable, !!hot]);
 
   // A reload in the middle of an online game: go straight back to the same seat.
   useEffect(() => {
@@ -269,7 +292,7 @@ export function App() {
     setStatus(null);
   };
 
-  const chatBox = lobby && (atTable || screen === "table") ? (
+  const chatBox = lobby && !hot && (atTable || screen === "table") ? (
     <Chat
       lines={chat}
       me={lobby.members.find((m) => m.id === lobby.you)?.name ?? ""}
@@ -289,6 +312,7 @@ export function App() {
           name={name}
           setName={setName}
           onOffline={startOffline}
+          onHotSeat={startHotSeat}
           onCreate={createOnline}
           onJoin={joinOnline}
           status={status}
@@ -317,8 +341,11 @@ export function App() {
           onLeave={leave}
         />
       ) : null}
-      {screen === "table" && view ? (
+      {screen === "table" && passTo !== null ? <PassScreen key={passTo} to={passTo} onTake={() => conn.current instanceof HotSeatConn && conn.current.take()} onLeave={leave} /> : null}
+      {screen === "table" && view && passTo === null ? (
         <Table
+          key={hot ? holder : ""}
+          shared={!!hot}
           view={view}
           chat={chatBox}
           send={(action) => conn.current?.send({ t: "action", action })}
@@ -326,11 +353,11 @@ export function App() {
           error={error}
           tableCode={lobby?.code ?? ""}
           online={conn.current?.online ?? false}
-          onAgain={lobby && lobby.code !== "LOCAL" && lobby.you === lobby.host ? () => conn.current?.send({ t: "again" }) : undefined}
+          onAgain={hot ? () => startHotSeat(hot) : lobby && lobby.code !== "LOCAL" && lobby.you === lobby.host ? () => conn.current?.send({ t: "again" }) : undefined}
         />
       ) : null}
       {!linkUp && screen !== "menu" ? <div className="link-down" role="status">Connection lost. Reconnecting…</div> : null}
-      {screen === "table" && !view ? <div className="loading">Dealing the cards…</div> : null}
+      {screen === "table" && !view && passTo === null ? <div className="loading">Dealing the cards…</div> : null}
     </>
   );
 }
