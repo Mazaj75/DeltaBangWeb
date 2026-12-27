@@ -251,3 +251,32 @@ test("a page can ask whether the table it left is still there for it", async () 
   await wait(200);
   expect(await ask(code, "jakub")).toBe(true); // the seat they left
 }, 20000);
+
+test("a new name in the lobby: everyone sees it, the chat follows, and no name is used twice", async () => {
+  const host = new Client();
+  await host.open();
+  host.send({ t: "create", name: "Jakub", key: "name-host" });
+  const code = (await host.waitFor("lobby")).lobby.code;
+  const guest = new Client();
+  await guest.open();
+  guest.send({ t: "join", code, name: "Mathew", key: "name-guest" });
+  await guest.waitFor("lobby");
+  host.send({ t: "chat", text: "hi" });
+  await guest.waitFor("chat", (m) => m.lines.length === 1);
+  host.send({ t: "rename", name: "mathew" });
+  expect((await host.waitFor("error")).message).toMatch(/already/);
+  host.send({ t: "rename", name: "   " });
+  expect((await host.waitFor("error", (m) => /Type/.test(m.message))).message).toBeTruthy();
+  host.send({ t: "rename", name: " Big <b> Jakub with a long name " });
+  const lobby = (await guest.waitFor("lobby", (m) => m.lobby.members[0].name.startsWith("Big"))).lobby;
+  expect(lobby.members.map((m) => m.name)).toEqual(["Big b Jakub with", "Mathew"]);
+  expect(lobby.host).toBe(lobby.members[0].id);
+  expect((await guest.waitFor("chat", (m) => !!m.all && m.lines[0]?.name.startsWith("Big"))).lines[0].text).toBe("hi");
+  host.send({ t: "start" });
+  const view = (await guest.waitFor("view")).view;
+  expect(view.players.some((p) => p.name === "Big b Jakub with")).toBe(true);
+  guest.send({ t: "rename", name: "Late" });
+  expect((await guest.waitFor("error")).message).toMatch(/lobby/);
+  host.send({ t: "leave" });
+  guest.send({ t: "leave" });
+}, 20000);

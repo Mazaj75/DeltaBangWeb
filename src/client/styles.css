@@ -2877,3 +2877,23 @@ input:focus {
     font-size: 13px;
   }
 }
+
+/* My seat in the lobby: a tap anywhere on it changes the name. */
+.lobby-seats .lobby-seat.me {
+  pointer-events: auto;
+}
+.seat-edit {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8a4b12;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.seat-edit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}

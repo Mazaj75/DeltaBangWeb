@@ -86,6 +86,9 @@ export class TableHost {
       case "settings":
         error = room.changeSettings(id, msg.seats, Array.isArray(msg.sets) ? msg.sets : []);
         break;
+      case "rename":
+        error = room.rename(id, String(msg.name ?? ""));
+        break;
       case "start":
         error = room.start(id);
         break;

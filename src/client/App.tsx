@@ -309,6 +309,10 @@ export function App() {
           chat={chatBox}
           error={lobbyError}
           onSettings={(seats, sets) => conn.current?.send({ t: "settings", seats, sets })}
+          onRename={(n) => {
+            setName(n);
+            conn.current?.send({ t: "rename", name: n });
+          }}
           onStart={() => conn.current?.send({ t: "start" })}
           onLeave={leave}
         />

@@ -111,6 +111,8 @@ export type ClientMessage =
   /** After a game: back to the lobby with everyone, for another one. */
   | { t: "again" }
   | { t: "chat"; text: string }
+  /** In the lobby: a new name for the same seat. */
+  | { t: "rename"; name: string }
   | { t: "leave" };
 
 export interface Timers {
@@ -213,6 +215,23 @@ export class Room {
     this.wake();
     this.broadcastLobby();
     this.sendChat(memberId);
+    return "";
+  }
+
+  /** A new name, while everyone is still in the lobby. What they said before goes with it. */
+  rename(memberId: string, rawName: string): string {
+    const member = this.members.find((m) => m.id === memberId);
+    if (!member) return "You are not at this table.";
+    if (this.state) return "You can only change your name in the lobby.";
+    const name = cleanName(rawName, 0);
+    if (name === cleanName("", 0)) return "Type a name first.";
+    if (name === member.name) return "";
+    if (this.members.some((m) => m !== member && m.name.toLowerCase() === name.toLowerCase())) return "Someone at this table already has that name.";
+    this.chat = this.chat.map((l) => (l.name === member.name ? { ...l, name } : l));
+    member.name = name;
+    this.broadcastLobby();
+    for (const m of this.members) if (m.connected) this.sendChat(m.id);
+    this.onChange();
     return "";
   }
 

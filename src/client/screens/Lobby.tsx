@@ -9,16 +9,22 @@ import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { SeatPicker, SetPicker } from "./Menu";
 
-export function Lobby({ lobby, chat, onSettings, onStart, onLeave, error }: {
+export function Lobby({ lobby, chat, onSettings, onRename, onStart, onLeave, error }: {
   chat: ReactNode;
   lobby: LobbyInfo;
   onSettings: (seats: number, sets: string[]) => void;
+  onRename: (name: string) => void;
   onStart: () => void;
   onLeave: () => void;
   error: string | null;
 }) {
   const [copied, setCopied] = useState(false);
   const [rules, setRules] = useState(false);
+  /** The name being typed in my profile; null while that is closed. */
+  const [newName, setNewName] = useState<string | null>(null);
+  const myName = lobby.members.find((m) => m.id === lobby.you)?.name ?? "";
+  const typed = newName?.trim() ?? "";
+  const taken = lobby.members.some((m) => m.id !== lobby.you && m.name.toLowerCase() === typed.toLowerCase());
   const host = lobby.you === lobby.host;
   const [lo, hi] = GameState.playerLimits(lobby.settings.sets);
   const link = `${location.origin}${location.pathname}?table=${lobby.code}`;
@@ -78,6 +84,7 @@ export function Lobby({ lobby, chat, onSettings, onStart, onLeave, error }: {
                 <li key={m.id} className={`lobby-seat ${m.away ? "away" : ""} ${m.id === lobby.you ? "me" : ""}`} style={at}>
                   <b>{m.name}</b>
                   {notes.length > 0 ? <span>{notes.join(", ")}</span> : null}
+                  {m.id === lobby.you ? <button className="seat-edit" aria-label="Your profile" title="Change your name" onClick={() => setNewName(m.name)}>Change name</button> : null}
                 </li>
               );
             })}
@@ -106,6 +113,26 @@ export function Lobby({ lobby, chat, onSettings, onStart, onLeave, error }: {
         </section>
       </main>
 
+      {newName !== null ? (
+        <Overlay title="Profile" onClose={() => setNewName(null)} width={420}>
+          <form
+            className="tab-page profile"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!typed || taken) return;
+              if (typed !== myName) onRename(typed);
+              setNewName(null);
+            }}
+          >
+            <label className="field">
+              <span>Your name</span>
+              <input value={newName} maxLength={16} onChange={(e) => setNewName(e.target.value)} autoComplete="nickname" enterKeyHint="done" autoFocus />
+            </label>
+            {taken ? <p className="status error">Someone at this table already has that name.</p> : null}
+            <button className="btn primary" type="submit" disabled={!typed || taken}>Save</button>
+          </form>
+        </Overlay>
+      ) : null}
       {rules ? (
         <Overlay title="How to play" onClose={() => setRules(false)} width={860}>
           <Rules />
