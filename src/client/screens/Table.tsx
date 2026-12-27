@@ -790,7 +790,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
           <CardBack width={compact ? 46 : 58} count={view.deck_count} label={deckChoice ? "Draw from the deck" : `${view.deck_count} cards in the deck`} />
         </div>
         {view.discard_top ? (
-          <CardFace card={view.discard_top} width={compact ? 46 : 58} playable={!!discardChoice} title={`Discard pile: ${cardName(view.discard_top.kind)}`} onClick={() => (discardChoice ? doSend(discardChoice) : setPop({ kind: "card", card: view.discard_top!, seat: -1 }))} />
+          <CardFace card={view.discard_top} width={compact ? 46 : 58} playable={!!discardChoice} onHold={() => setPop({ kind: "card", card: view.discard_top!, seat: -1 })} title={`Discard pile: ${cardName(view.discard_top.kind)}`} onClick={() => (discardChoice ? doSend(discardChoice) : setPop({ kind: "card", card: view.discard_top!, seat: -1 }))} />
         ) : (
           <div className="card empty-pile" style={{ width: compact ? 46 : 58 }} />
         )}
@@ -806,7 +806,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
           <div className="store">
             {status.cards.map((card, i) => (
               <div className="store-card" key={card.id}>
-                <CardFace card={card} width={oval && !bigChoice ? 34 : compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : () => setPop({ kind: "card", card, seat: -1 })} />
+                <CardFace card={card} width={oval && !bigChoice ? 34 : compact ? 56 : 68} playable={status.playable} onHold={() => setPop({ kind: "card", card, seat: -1 })} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : () => setPop({ kind: "card", card, seat: -1 })} />
                 {status.labels?.[i] ? <span>{cleanText(status.labels[i])}</span> : null}
               </div>
             ))}
