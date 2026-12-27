@@ -2833,3 +2833,47 @@ input:focus {
 .menu.intro .offline-note {
   visibility: hidden;
 }
+
+/* ----------------------------------------------------------------- profile */
+
+.tab-page.profile .field,
+.invite .field {
+  width: 100%;
+  margin-bottom: 0;
+}
+.tab-page.profile p {
+  margin: 0;
+}
+.playing-as {
+  grid-column: 1 / -1;
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.playing-as span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.playing-as .btn {
+  flex: none;
+}
+@media (max-width: 480px) {
+  /* Three tabs in one row. */
+  .tabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .tabs button {
+    padding: 8px 6px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 385px) {
+  .tabs button {
+    padding: 8px 3px;
+    font-size: 13px;
+  }
+}

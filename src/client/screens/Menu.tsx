@@ -38,7 +38,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   // Someone who opened an invite goes straight to it.
   const [invited, setInvited] = useState(!!joinCode);
   const [opened, setOpened] = useState(introSeen || !!joinCode || online);
-  const [tab, setTab] = useState<"bots" | "online">(joinCode || online ? "online" : "bots");
+  const [tab, setTab] = useState<"bots" | "online" | "profile">(joinCode || online ? "online" : "bots");
   const [code, setCode] = useState(joinCode || lastCode);
   // The code of the table they were at is filled in for as long as the table is there.
   const filled = useRef(lastCode);
@@ -95,6 +95,13 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   // A character from an expansion that has been switched off can't be played.
   const character = offline.character && characters.includes(offline.character) ? offline.character : "";
 
+  const nameField = (
+    <label className="field">
+      <span>Your name</span>
+      <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Stranger" autoComplete="nickname" enterKeyHint="done" />
+    </label>
+  );
+
   return (
     <div className={`menu ${opened ? "opened" : "intro"}`}>
       <div className="menu-backdrop" />
@@ -112,11 +119,6 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       {net.offline ? null : rejoin}
 
       <div className="menu-card">
-        <label className="field">
-          <span>Your name</span>
-          <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Stranger" autoComplete="nickname" />
-        </label>
-
         {invited && !net.offline ? (
           <form
             className="tab-page invite"
@@ -125,6 +127,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
               onJoin(joinCode);
             }}
           >
+            {nameField}
             <p>You're invited to table <b className="invite-code">{joinCode}</b></p>
             <button className="btn primary big" type="submit">Join the game</button>
             <button className="btn ghost" type="button" onClick={() => setInvited(false)}>Something else</button>
@@ -137,6 +140,9 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
           </button>
           <button role="tab" aria-selected={tab === "online"} className={tab === "online" ? "active" : ""} onClick={() => setTab("online")}>
             Play online
+          </button>
+          <button role="tab" aria-selected={tab === "profile"} className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>
+            Profile
           </button>
         </div>
 
@@ -173,6 +179,17 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
               </label>
             ) : null}
           </div>
+        ) : tab === "profile" ? (
+          <form
+            className="tab-page profile"
+            onSubmit={(e) => {
+              e.preventDefault();
+              (document.activeElement as HTMLElement | null)?.blur(); // Enter: done, the keyboard goes away
+            }}
+          >
+            {nameField}
+            <p className="muted small">Other players see this name. It's saved on this device.</p>
+          </form>
         ) : !ONLINE_AVAILABLE ? (
           <div className="tab-page">
             <div className="box">
@@ -191,6 +208,10 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
           </div>
         ) : (
           <div className="tab-page online">
+            <p className="playing-as">
+              <span>You play as <b>{name.trim() || "Stranger"}</b></span>
+              <button className="btn ghost small" onClick={() => setTab("profile")}>Change name</button>
+            </p>
             <div className="box">
               <h3>Host a table</h3>
               <p className="muted">You get a link to send to your friends. Empty seats are filled with bots.</p>
@@ -227,7 +248,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       </div>
 
       <footer className="menu-foot">
-        {(invited && !net.offline) || tab === "online" ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
+        {(invited && !net.offline) || tab !== "bots" ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
         {app.state !== "none" ? (
           <button className="btn ghost" onClick={() => (app.state === "ready" ? void app.install() : setInstallHelp(true))}>Install app</button>
         ) : null}
