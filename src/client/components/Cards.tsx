@@ -25,15 +25,13 @@ interface CardFaceProps {
   style?: CSSProperties;
 }
 
-/** Below this width the text could not be read anyway. */
-const MIN_TEXT_WIDTH = 50;
 /** card_text.ts holds sizes for a card this wide; the text is laid out so and scaled, so lines
  *  break the same at every size. */
 const TEXT_CARD_WIDTH = 250;
 
-/** The text in the empty space of a card, as printed on the real ones. */
+/** The text in the empty space of a card, as printed on the real ones. On small cards too: a phone can zoom in. */
 function Printed({ text, width }: { text: PrintedText | undefined; width: number }) {
-  if (!text || width < MIN_TEXT_WIDTH) return null;
+  if (!text) return null;
   const [left, top, w, h] = text.box;
   return (
     <div className="printed" style={{ transform: `scale(${width / TEXT_CARD_WIDTH})` }} aria-hidden="true">

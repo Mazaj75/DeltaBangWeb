@@ -806,7 +806,7 @@ export function Table({ view, chat, send, onLeave, onAgain, error, tableCode, on
           <div className="store">
             {status.cards.map((card, i) => (
               <div className="store-card" key={card.id}>
-                <CardFace card={card} width={oval && !bigChoice ? 34 : compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : undefined} />
+                <CardFace card={card} width={oval && !bigChoice ? 34 : compact ? 56 : 68} playable={status.playable} onClick={status.playable ? () => (status.take === CHOICE ? answer(ask!.options.findIndex((o) => o.card?.id === card.id)) : doSend({ type: status.take ?? "take_revealed", card_id: card.id })) : () => setPop({ kind: "card", card, seat: -1 })} />
                 {status.labels?.[i] ? <span>{cleanText(status.labels[i])}</span> : null}
               </div>
             ))}
