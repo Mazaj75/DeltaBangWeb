@@ -9,7 +9,7 @@ import { GameState } from "../../shared/game";
 import { Overlay } from "../components/Overlay";
 import { Rules } from "../components/Rules";
 import { ONLINE_AVAILABLE } from "../conn";
-import { useInstall } from "../install";
+import { useInstall, useOffline } from "../install";
 
 export interface OfflineSettings {
   seats: number;
@@ -49,6 +49,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
   }, [lastCode]);
   const [rules, setRules] = useState(false);
   const app = useInstall();
+  const net = useOffline();
   const [installHelp, setInstallHelp] = useState(false);
   const [offline, setOffline] = useState<OfflineSettings>(() => {
     try {
@@ -108,7 +109,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
         DELTA BANG
       </h1>
       <p className="subtitle">A Wild West card shootout with hidden roles</p>
-      {rejoin}
+      {net.offline ? null : rejoin}
 
       <div className="menu-card">
         <label className="field">
@@ -116,7 +117,7 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
           <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Stranger" autoComplete="nickname" />
         </label>
 
-        {invited ? (
+        {invited && !net.offline ? (
           <form
             className="tab-page invite"
             onSubmit={(e) => {
@@ -180,6 +181,14 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
               <button className="btn primary" onClick={() => setTab("bots")}>Play against bots</button>
             </div>
           </div>
+        ) : net.offline ? (
+          <div className="tab-page">
+            <div className="box">
+              <h3>You're offline</h3>
+              <p className="muted">Online tables need the internet. Playing against bots works without it.</p>
+              <button className="btn primary" onClick={() => setTab("bots")}>Play against bots</button>
+            </div>
+          </div>
         ) : (
           <div className="tab-page online">
             <div className="box">
@@ -218,19 +227,29 @@ export function Menu({ name, setName, onOffline, onCreate, onJoin, status, joinC
       </div>
 
       <footer className="menu-foot">
-        {invited || tab === "online" ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
+        {(invited && !net.offline) || tab === "online" ? <button className="btn ghost" onClick={() => setRules(true)}>How to play</button> : null}
         {app.state !== "none" ? (
           <button className="btn ghost" onClick={() => (app.state === "ready" ? void app.install() : setInstallHelp(true))}>Install app</button>
         ) : null}
       </footer>
+      {net.offline || net.saved ? <p className="offline-note">{net.offline ? "You're offline. Bots still work." : "Saved on this device: play against bots offline."}</p> : null}
 
       {installHelp ? (
         <Overlay title="Install app" onClose={() => setInstallHelp(false)} width={460}>
+          {app.state === "ios" ? (
+            <ol className="install-steps">
+              <li>Open this page in Safari.</li>
+              <li>Tap the Share button.</li>
+              <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+              <li>Open it from the Home Screen once while online: that saves it for offline.</li>
+            </ol>
+          ) : (
           <ol className="install-steps">
             <li>Open this page in Chrome itself, not inside another app.</li>
             <li>Tap the ⋮ menu in Chrome.</li>
             <li>Tap <b>Add to Home screen</b>, then <b>Install</b>.</li>
           </ol>
+          )}
         </Overlay>
       ) : null}
 

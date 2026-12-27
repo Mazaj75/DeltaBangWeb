@@ -2823,3 +2823,13 @@ input:focus {
 .compact .oval .middle:is([data-fit="2"], [data-fit="3"]) .piles.needed {
   display: flex;
 }
+
+.offline-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+.menu.intro .offline-note {
+  visibility: hidden;
+}

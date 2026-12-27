@@ -69,7 +69,8 @@ Title font: Alfa Slab One (SIL Open Font License, `public/game/ALFA-SLAB-ONE-OFL
 ## Install as an app
 
 The site is an installable web app. On Android, open it in Chrome and tap **Install app** at the
-bottom of the menu (or ⋮ → Add to Home screen → Install). It plays offline against bots, and it
-looks for a new version when it opens, when it comes back to the front and every 5 minutes; it
+bottom of the menu (or ⋮ → Add to Home screen → Install). On an iPhone, open it in Safari and
+use Share → Add to Home Screen. After the first visit it plays offline against bots (the menu says when
+everything is saved), and it looks for a new version when it opens, when it comes back to the front and every 5 minutes; it
 updates itself in the menu, never during a game. The icon and manifest are in `public/`, the
 service worker is `src/client/sw-template.js`.
